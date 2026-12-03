@@ -133,6 +133,9 @@ function startBridge() {
   const parentOrigin = window.ETHER_PARENT_ORIGIN;
   const native = parent === window;
   if (!launch || (!native && !parentOrigin)) return;
+  const viewport = document.createElement('style');
+  viewport.textContent = 'html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #000; } #game { width: 100%; height: 100%; }';
+  document.head.append(viewport);
   let nonce;
   let ready = false;
   let timer;
@@ -209,7 +212,22 @@ function startBridge() {
             start();
           };
           emulator.downloadGameCore = () => installCore(launch, emulator).catch(reject);
-          document.querySelector('.ejs_start_button')?.click();
+          const startButton = document.querySelector('.ejs_start_button');
+          if (native) {
+            startButton?.click();
+          } else if (startButton) {
+            // The opaque frame needs its own trusted gesture for the
+            // emulator audio clock, even when all audio output is muted.
+            startButton.setAttribute('role', 'button');
+            startButton.tabIndex = 0;
+            send('startRequired');
+            startButton.addEventListener('keydown', event => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                startButton.click();
+              }
+            });
+          }
         },
         EJS_onGameStart() {
           const emulator = window.EJS_emulator;

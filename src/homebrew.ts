@@ -20,6 +20,11 @@ const nesdev = ["annalog","croom","novathesquirrel","rhde","thwaite","zap-ruder"
 const collections:Record<string,string[]> = {handheld,nesdev};
 const boards:Record<string,string> = {GB:"database-gb",GBC:"database-gb",GBA:"database-gba",NES:"database-nes"};
 const twoPlayer = new Set(["croom","rhde"]);
+// Concentration Room's Hub entry omits its description. The author documents
+// the story, solitaire, versus and two-player rules in pinobatch/croom-nes.
+const summaries:Record<string,string> = {
+  croom:"A quarantine turns into a card-matching tournament. Flip cards to find matching emblems, then clear the board solo, face the CPU, or take turns with a second player.",
+};
 
 function pathSegments(value:unknown) {
   if (typeof value!=="string") return "";
@@ -56,7 +61,7 @@ export function manifestItem(row:any, expected:string) {
   const screenshot = Array.isArray(row.screenshots) ? row.screenshots.find((file:any)=>typeof file==="string"&&/\.(png|jpe?g|gif|webp)$/i.test(file)) : "";
   const artURL=asset(row,screenshot);
   const description=typeof row.description==="string" ? row.description.slice(0,2800) : "";
-  const summary=description || `${row.title} is an open-source ${system.label} game by ${author}.`;
+  const summary=description || summaries[row.slug] || `${row.title} is an open-source ${system.label} game by ${author}.`;
   const id="homebrew-"+row.slug;
   return {
     id,level:"game",parentId:"platform-"+system.id,title:row.title.slice(0,160),summary,

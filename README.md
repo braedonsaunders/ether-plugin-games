@@ -32,6 +32,7 @@ contain one regular ROM (without extra files). Arcade ZIPs are core-specific
 ROM sets and the game filename must match the set name. Firmware and ROMs
 are provided by the owner. The first launch prepares the pinned EmulatorJS
 release for the chosen core. Subsequent launches reuse the cached files.
+In a browser, choose **Start Game** inside the player to begin emulation.
 
 Plex, Jellyfin, and Emby publish the library with browse-only photo
 presentations. Vela uses the game and system roles. Phone controllers

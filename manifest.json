@@ -1,7 +1,7 @@
 {
   "id": "org.ether.games",
   "name": "Games",
-  "version": "1.0.1",
+  "version": "1.0.5",
   "description": "Browse ROM folders and play on Vela with saves shared across devices.",
   "ether": {
     "protocol": 1,

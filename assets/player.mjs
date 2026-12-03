@@ -163,6 +163,12 @@ function startBridge() {
 
   function boot(sram, muted) {
     return new Promise((resolve, reject) => {
+      const fetchAsset = window.fetch.bind(window);
+      window.fetch = (url, init) => {
+        // Keep loopback EmulatorJS previews on the release pinned by Ether.
+        if (url === 'https://cdn.emulatorjs.org/stable/data/version.json') return Promise.resolve(new Response(null, { status: 404 }));
+        return fetchAsset(url, { ...init, credentials: 'omit' });
+      };
       // EmulatorJS 4.2.3 probes these even with its persistence settings disabled.
       Object.defineProperty(window, 'localStorage', { value: undefined });
       Object.defineProperty(window, 'indexedDB', { value: undefined });

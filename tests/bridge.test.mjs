@@ -53,15 +53,15 @@ async function player(t, framed, handleFetch) {
     addEventListener: (name, listener) => listeners.set(name, listener),
   };
   const parent = framed ? { postMessage } : window;
-  const startButton = {
-    setAttribute() {}, addEventListener() {},
-    click: () => emulator.startGame(),
-  };
+  let starts = 0;
+  const styles = [];
+  const startButton = { click: () => { starts++; emulator.startGame(); } };
   const document = {
-    documentElement: { style: {} }, body: { style: {} },
+    documentElement: { style: {} }, body: { style: {}, append() {} },
     getElementById: id => id === 'player' ? { id, style: {} } : null,
-    createElement: name => ({ name }),
+    createElement: name => ({ name, style: {}, append() {} }),
     head: { append: element => {
+      if (element.name === 'style') styles.push(element.textContent);
       if (element.name === 'script') {
         // The pinned loader polls during construction, before its ready event.
         assert.deepEqual(navigator.getGamepads(), []);
@@ -87,11 +87,13 @@ async function player(t, framed, handleFetch) {
     listeners.get('message')({source, origin, data: JSON.stringify({protocol, version: 1, nonce, ...data})});
   };
   const settle = () => new Promise(resolve => setImmediate(resolve));
-  return { outbound, inputs, requests, launch, send, settle, startButton, setState: bytes => { state = bytes; } };
+  return { outbound, inputs, requests, launch, send, settle, styles,
+    startCount: () => starts, keyEvent: (type, event) => listeners.get(type)(event),
+    setState: bytes => { state = bytes; } };
 }
 
-test('framed launch trusts only its parent and waits for the start gesture', async t => {
-  const { outbound, inputs, send, settle, startButton } = await player(t, true);
+test('framed launch validates its parent and starts without a second gesture', async t => {
+  const { outbound, inputs, send, settle, startCount, styles, keyEvent } = await player(t, true);
   assert.deepEqual(outbound.map(event => event.type), ['hello']);
   send({type: 'init', id: 'wrong-origin'}, {origin: 'https://wrong.example'});
   send({type: 'init', id: 'wrong-source'}, {source: {}});
@@ -99,16 +101,25 @@ test('framed launch trusts only its parent and waits for the start gesture', asy
   assert.deepEqual(outbound.map(event => event.type), ['hello']);
   send({type: 'init', id: 'init', payload: {muted: true}});
   await settle();
-  assert.equal(outbound.at(-1).type, 'startRequired');
-  assert.equal(startButton.tabIndex, 0);
-  startButton.click();
-  await settle();
+  assert.equal(startCount(), 1);
+  assert(styles.some(style => style.includes('.ejs_start_button { display: none')));
+  assert.deepEqual(outbound.map(event => event.type), ['hello', 'startupProgress', 'controls', 'startupProgress', 'ack', 'ready']);
+  assert.deepEqual(outbound.filter(event => event.type === 'startupProgress').map(event => event.payload.phase), ['loading', 'starting']);
+  assert(outbound.find(event => event.type === 'controls').payload.keyboard.some(binding => binding.code === 'KeyZ'));
   assert.deepEqual(outbound.slice(-2).map(event => [event.type, event.id]), [['ack', 'init'], ['ready', undefined]]);
   const button = {slot: 1, type: 'standardButton', index: 0, down: true};
   send({type: 'controllerInput', nonce: 'b'.repeat(32), payload: button});
   send({type: 'controllerInput', id: 'not-an-input', payload: button});
   send({type: 'controllerInput', payload: button});
   assert.deepEqual(inputs, [[0, 0, 1]]);
+  keyEvent('keydown', {type: 'keydown', code: 'KeyZ', preventDefault() {}, stopImmediatePropagation() {}});
+  keyEvent('blur');
+  send({type: 'controllerInput', payload: {slot: 1, type: 'key', code: 'KeyX', down: true}});
+  send({type: 'controllerInput', payload: {slot: 1, type: 'key', code: 'KeyX', down: false}});
+  assert.deepEqual(inputs.slice(-4), [[0, 0, 1], [0, 0, 0], [0, 8, 1], [0, 8, 0]]);
+  keyEvent('keydown', {type: 'keydown', code: 'Escape', preventDefault() {}, stopImmediatePropagation() {}});
+  assert.equal(outbound.at(-1).type, 'menu');
+  assert.equal(outbound.at(-1).nonce, nonce);
 });
 
 test('top-level launch exchanges postMessage commands, renews and closes inputs in the background', async t => {
@@ -123,6 +134,15 @@ test('top-level launch exchanges postMessage commands, renews and closes inputs 
   await settle();
   assert.deepEqual(inputs.at(-1), [2, 0, 0]);
   assert.deepEqual(outbound.slice(-2).map(event => event.type), ['controllerLeft', 'ack']);
+  const press = {slot: 1, type: 'key', code: 'Enter', down: true};
+  const whilePaused = inputs.length;
+  send({type: 'controllerInput', payload: press});
+  assert.equal(inputs.length, whilePaused);
+  send({type: 'resume', id: 'resume'});
+  await settle();
+  assert.equal(outbound.at(-1).id, 'resume');
+  send({type: 'controllerInput', payload: press});
+  assert.deepEqual(inputs.at(-1), [0, 3, 1]);
   send({type: 'renew', id: 'renew', payload: {...launch, saves: {
     ...launch.saves, stateUrlTemplate: 'https://ether.example/renewed/{slot}',
   }}});

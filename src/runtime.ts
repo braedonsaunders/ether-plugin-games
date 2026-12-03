@@ -50,7 +50,9 @@ function prepareCore(req:any) {
   const system = systems.find(entry => entry.id === item?.hints?.system);
   if (!system) return {failed:"Unknown platform."};
   const key = "runtime/"+version+"/"+system.core;
-  const state = req.continuation || {step:"download", index:0, resources:{}};
+  const ready = () => assetsReady(kv(sharedKey)) && assetsReady(kv(key));
+  const state = req.continuation || {step:"download"};
+
   if (state.step === "download") {
     if (item.hints.source === "homebrew") {
       if (!isHomebrewROM(item.hints.romURL)) return {failed:"Invalid homebrew download URL."};
@@ -61,57 +63,88 @@ function prepareCore(req:any) {
         if (!fetched.size || fetched.size>64*1024*1024) return {failed:"Invalid homebrew ROM size."};
         ether.kv.put(romKey,fetched.blob);
       }
-      if (assetsReady(kv(sharedKey)) && assetsReady(kv(key))) return {done:true};
     }
+    if (ready()) return {done:true};
     if (!exists(archiveRef)) {
       const fetched = ether.http.fetchToCache({url:release,libraryKey,name:"emulatorjs-"+version+".7z",resume:true});
       if (fetched.blob !== archiveRef) return {failed:"EmulatorJS release checksum mismatch."};
     }
-    return next({...state,step:assetsReady(kv(sharedKey)) ? "variants" : "shared"}, "Verified EmulatorJS release.");
+    return next({step:"prepare"}, "Verified EmulatorJS release.");
   }
-  if (state.step === "shared") {
+
+  if (ready()) return {done:true};
+  if (!exists(archiveRef)) return next({step:"download"},"Restoring the runtime archive.");
+  if (!assetsReady(kv(sharedKey))) {
     const members = ether.archive.list(archiveRef).filter((entry:any) => !entry.unsafe && entry.size > 0 &&
       (/^data\/(?:loader\.js|version\.json|emulator\.min\.(?:js|css)|cores\/cores\.json)$/.test(entry.name) ||
         entry.name === "LICENSE" || entry.name === "CHANGES.md"));
-    const resources:BlobResources = state.resources;
-    const entry = members[state.index];
-    if (entry) {
+    const resources:BlobResources = {};
+    for (const entry of members) {
       const name = entry.name.startsWith("data/") ? entry.name : "data/"+entry.name;
-      resources[name] = {ref:extract(archiveRef,entry),mime:mime(name)};
-      return next({...state,index:state.index+1},"Preparing EmulatorJS files.");
+      const memberKey = sharedKey+"/member/"+name;
+      const cached = ether.kv.get(memberKey);
+      if (!exists(cached)) {
+        ether.kv.put(memberKey,extract(archiveRef,entry));
+        return next({step:"prepare"},"Preparing EmulatorJS files.");
+      }
+      resources[name] = {ref:cached,mime:name==="data/LICENSE" || name==="data/CHANGES.md" ? "text/plain" : mime(name)};
     }
     if (!resources["data/loader.js"] || !resources["data/LICENSE"]) return {failed:"EmulatorJS release layout changed."};
-    resources["data/LICENSE"].mime="text/plain";
-    resources["data/CHANGES.md"].mime="text/plain";
     save(sharedKey,resources);
-    return next({step:"variants",index:0,resources:{}},"EmulatorJS files ready.");
+    return next({step:"prepare"},"EmulatorJS files ready.");
   }
-  const resources:BlobResources = state.resources;
-  if (state.index >= 2) {
-    save(key,resources);
-    return {done:true};
+
+  const resources:BlobResources = {};
+  for (const legacy of [false,true]) {
+    const variant = system.core+(legacy ? "-legacy" : "");
+    const variantKey = key+"/variant/"+variant;
+    const manifest = kv(variantKey);
+    if (assetsReady(manifest)) {
+      Object.assign(resources,manifest);
+      continue;
+    }
+    const result = prepareVariant(system.core,legacy,variantKey);
+    if ("failed" in result) return result;
+    save(variantKey,result);
+    return next({step:"prepare"},"Preparing "+system.label+" core.");
   }
-  const variant = system.core + (state.index === 1 ? "-legacy" : "");
-  const filename = variantFile(system.core,state.index === 1);
+  save(key,resources);
+  return {done:true};
+}
+
+function prepareVariant(core:string,legacy:boolean,key:string):BlobResources|{failed:string} {
+  const variant = core+(legacy ? "-legacy" : "");
+  const filename = variantFile(core,legacy);
+  const resources:BlobResources = {};
   const archive = ether.archive.list(archiveRef);
-  if (state.index === 0) {
-    const report = archive.find((entry:any) => !entry.unsafe && entry.name === "data/cores/reports/"+system.core+".json");
-    if (report) resources[report.name] = {ref:extract(archiveRef,report),mime:"application/json"};
+  if (!legacy) {
+    const report = archive.find((entry:any) => !entry.unsafe && entry.name === "data/cores/reports/"+core+".json");
+    if (report) resources[report.name] = {ref:cachedMember(key+"/report",archiveRef,report),mime:"application/json"};
   }
   const outer = archive.find((entry:any) => !entry.unsafe && entry.name === "data/cores/"+filename);
   if (!outer) return {failed:"The pinned release is missing the selected core."};
-  const inner = extract(archiveRef,outer);
+  const inner = cachedMember(key+"/archive",archiveRef,outer);
   const files:string[] = [];
   for (const entry of ether.archive.list(inner)) {
     if (entry.unsafe || !entry.size || !safeName(entry.name) ||
       !/\.(?:js|wasm|json|txt)$/.test(entry.name)) continue;
     files.push(entry.name);
-    resources["data/cores/extracted/"+variant+"/"+entry.name] = {ref:extract(inner,entry),mime:mime(entry.name)};
+    resources["data/cores/extracted/"+variant+"/"+entry.name] = {
+      ref:cachedMember(key+"/member/"+entry.name,inner,entry),mime:mime(entry.name),
+    };
   }
-  if (!files.includes(system.core+"_libretro.js") || !files.includes(system.core+"_libretro.wasm") ||
-    !files.includes("build.json") || !files.includes("core.json")) return {failed:"The selected core archive is incomplete."};
+  if (!files.includes(core+"_libretro.js") || !files.includes(core+"_libretro.wasm") ||
+      !files.includes("build.json") || !files.includes("core.json")) return {failed:"The selected core archive is incomplete."};
   resources["data/cores/"+filename] = {text:JSON.stringify({files}),mime:"application/json"};
-  return next({...state,index:state.index+1},"Preparing "+system.label+" core.");
+  return resources;
+}
+
+function cachedMember(key:string,archive:string,entry:any) {
+  const ref = ether.kv.get(key);
+  if (exists(ref)) return ref;
+  const cached = extract(archive,entry);
+  ether.kv.put(key,cached);
+  return cached;
 }
 
 function biosPath(root:string, relative:string, name:string) {

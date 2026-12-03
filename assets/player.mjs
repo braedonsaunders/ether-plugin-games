@@ -128,6 +128,51 @@ async function installCore(launch, emulator) {
   emulator.initGameCore(new Uint8Array(await js.arrayBuffer()), new Uint8Array(await wasm.arrayBuffer()));
 }
 
+// Map DOM codes to standard, physical slot-1 positions. Labels describe the
+// common layout while individual cores decide each button's in-game action.
+const keyboard = [
+  { code: 'ArrowUp', key: '↑', label: 'Up', index: 12 },
+  { code: 'ArrowDown', key: '↓', label: 'Down', index: 13 },
+  { code: 'ArrowLeft', key: '←', label: 'Left', index: 14 },
+  { code: 'ArrowRight', key: '→', label: 'Right', index: 15 },
+  { code: 'KeyZ', key: 'Z', label: 'Primary button', index: 0 },
+  { code: 'KeyX', key: 'X', label: 'Secondary button', index: 1 },
+  { code: 'KeyA', key: 'A', label: 'West button', index: 2 },
+  { code: 'KeyS', key: 'S', label: 'North button', index: 3 },
+  { code: 'KeyQ', key: 'Q', label: 'Left shoulder', index: 4 },
+  { code: 'KeyW', key: 'W', label: 'Right shoulder', index: 5 },
+  { code: 'ShiftRight', key: 'Right Shift', label: 'Select', index: 8 },
+  { code: 'Enter', key: 'Enter', label: 'Start', index: 9 },
+];
+const keyboardByCode = new Map(keyboard.map(binding => [binding.code, binding]));
+
+function showKeyboardHelp() {
+  const help = document.createElement('details');
+  Object.assign(help.style, {
+    position: 'fixed', bottom: '12px', right: '12px', zIndex: '30',
+    borderRadius: '8px', padding: '6px 10px', background: '#171717e8',
+    color: '#fff', font: '14px system-ui, sans-serif', maxWidth: 'calc(100% - 24px)',
+  });
+  const summary = document.createElement('summary');
+  summary.textContent = 'Keyboard controls';
+  summary.style.cursor = 'pointer';
+  const list = document.createElement('dl');
+  Object.assign(list.style, {
+    display: 'grid', gridTemplateColumns: 'max-content auto', columnGap: '12px',
+    rowGap: '4px', margin: '8px 0 2px', maxHeight: '55vh', overflowY: 'auto',
+  });
+  for (const binding of keyboard) {
+    const key = document.createElement('dt');
+    const action = document.createElement('dd');
+    key.textContent = binding.key;
+    action.textContent = binding.label;
+    action.style.margin = '0';
+    list.append(key, action);
+  }
+  help.append(summary, list);
+  document.body.append(help);
+}
+
 function startBridge() {
   let launch = window.ETHER_LAUNCH;
   const parentOrigin = window.ETHER_PARENT_ORIGIN;
@@ -135,7 +180,9 @@ function startBridge() {
   if (!launch || (!native && !parentOrigin)) return;
   let nonce;
   let ready = false;
+  let paused = false;
   let timer;
+  const heldKeys = new Set();
   let queue = Promise.resolve();
   const saves = new SaveSync((url, init) => fetch(url, init));
   const send = (type, id, payload) => {
@@ -182,6 +229,12 @@ function startBridge() {
       const display = document.getElementById('player') ?? document.getElementById('game');
       if (!display) { reject(new Error('Game surface is missing')); return; }
       Object.assign(display.style, { width: '100%', height: '100%' });
+      if (!native || window.matchMedia?.('(pointer: fine)').matches) showKeyboardHelp();
+      // The pinned loader constructs its own Start control. Hide it before
+      // loading the script, then invoke it after installing our core hooks.
+      const stylesheet = document.createElement('style');
+      stylesheet.textContent = '.ejs_start_button { display: none !important; }';
+      document.head.append(stylesheet);
       const bios = Object.fromEntries(launch.bios.filter(file => file.url).map(file => ['/data/system/' + file.name, file.url]));
       Object.assign(window, {
         EJS_player: '#' + display.id,
@@ -228,17 +281,9 @@ function startBridge() {
           };
           emulator.downloadGameCore = () => installCore(launch, emulator).catch(reject);
           const startButton = document.querySelector('.ejs_start_button');
-          if (native) startButton?.click();
-          else if (startButton) {
-            startButton.setAttribute('role', 'button');
-            startButton.tabIndex = 0;
-            startButton.addEventListener('keydown', event => {
-              if (event.key !== 'Enter' && event.key !== ' ') return;
-              event.preventDefault();
-              startButton.click();
-            });
-            send('startRequired');
-          }
+          if (!startButton) { reject(new Error('EmulatorJS did not create its start control')); return; }
+          send('startupProgress', undefined, { phase: 'starting' });
+          startButton.click();
         },
         EJS_onGameStart() {
           const emulator = window.EJS_emulator;
@@ -249,6 +294,7 @@ function startBridge() {
             emulator.gameManager.loadSaveFiles();
           }
           if (muted) emulator.setVolume(0);
+          display.focus?.({ preventScroll: true });
           resolve(emulator);
         },
       });
@@ -270,6 +316,8 @@ function startBridge() {
   async function run(command) {
     const { type, id, payload } = command;
     if (type === 'init') {
+      send('startupProgress', undefined, { phase: 'loading' });
+      send('controls', undefined, { keyboard: keyboard.map(({code,key,label}) => ({code,key,label})) });
       emulator = await boot(await saves.read('sram', launch.saves.sramUrl), payload?.muted === true);
       ready = true;
       timer = setInterval(() => {
@@ -286,15 +334,15 @@ function startBridge() {
     if (overwrite) confirmation = undefined;
     switch (type) {
       case 'pause':
-        if (payload?.background === true) {
-          physical({ type: 'reset' });
-          controllers.close();
-        }
+        physical({ type: 'reset' });
+        if (payload?.background === true) controllers.close();
         emulator.pause();
+        paused = true;
         await flush(overwrite);
         break;
       case 'resume':
         emulator.play();
+        paused = false;
         break;
       case 'invoke': {
         const slot = payload?.value;
@@ -341,10 +389,27 @@ function startBridge() {
 
   const commands = new Set(['init', 'pause', 'resume', 'invoke', 'renew', 'quit', 'reserveController', 'revokeController']);
   const physicalButtons = [0,8,1,9,10,11,12,13,2,3,14,15,4,5,6,7];
+  function keyboardInput(code, down) {
+    const binding = keyboardByCode.get(code);
+    if (!binding || typeof down !== 'boolean' || heldKeys.has(code) === down) return;
+    if (down) heldKeys.add(code);
+    else heldKeys.delete(code);
+    physical({ type: 'standardButton', index: binding.index, down });
+  }
+
+  function releaseKeyboard() {
+    for (const code of heldKeys) keyboardInput(code, false);
+  }
+
   function physical(input) {
     const manager = emulator.gameManager;
     if (input.type === 'reset') {
+      heldKeys.clear();
       for (let index = 0; index < 24; index++) manager.simulateInput(0, index, 0);
+    } else if (paused) {
+      return;
+    } else if (input.type === 'key') {
+      keyboardInput(input.code, input.down);
     } else if (input.type === 'standardButton' && Number.isInteger(input.index) && typeof input.down === 'boolean') {
       const mapped = input.index >= 0 && input.index < physicalButtons.length ? physicalButtons[input.index] : undefined;
       if (mapped !== undefined) manager.simulateInput(0, mapped, Number(input.down));
@@ -377,6 +442,23 @@ function startBridge() {
     const trusted = native ? event.source === window : event.source === parent && event.origin === parentOrigin;
     if (trusted && typeof event.data === 'string') receive(event.data);
   });
+  function onKey(event) {
+    if (!ready || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.code === 'Escape' && event.type === 'keydown') {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (!event.repeat) send('menu');
+      return;
+    }
+    if (paused ||
+      !keyboardByCode.has(event.code) || event.target?.closest?.('button, summary, input, textarea, select, [contenteditable]')) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (!event.repeat) keyboardInput(event.code, event.type === 'keydown');
+  }
+  window.addEventListener('keydown', onKey, true);
+  window.addEventListener('keyup', onKey, true);
+  window.addEventListener('blur', releaseKeyboard);
   const hello = setInterval(() => send('hello'), 350);
   send('hello');
 }

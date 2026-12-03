@@ -117,6 +117,7 @@ test('framed launch validates its parent and starts without a second gesture', a
   await settle();
   assert.equal(startCount(), 1);
   assert(styles.some(style => style.includes('.ejs_start_button { display: none')));
+  assert(styles.some(style => style.includes('.ejs_menu_bar, .ejs_virtualGamepad_open { display: none')));
   assert.deepEqual(outbound.map(event => event.type), ['hello', 'startupProgress', 'controls', 'startupProgress', 'ack', 'ready']);
   assert.deepEqual(outbound.filter(event => event.type === 'startupProgress').map(event => event.payload.phase), ['loading', 'starting']);
   assert(outbound.find(event => event.type === 'controls').payload.keyboard.some(binding => binding.code === 'KeyZ'));

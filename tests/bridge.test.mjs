@@ -330,3 +330,11 @@ test('a formerly warm release preserves a scoped play_required response', async 
     {code:'play_required'},
   );
 });
+
+test('a stalled runtime cannot report a healthy start', async () => {
+  const { waitForGameFrames } = await import('../assets/player.mjs');
+  await assert.rejects(waitForGameFrames({getFrameNum: () => 4}, async () => {}), {code:'runtime_stalled'});
+  let frame = 0;
+  await waitForGameFrames({getFrameNum: () => frame}, async () => { frame += 3; });
+  assert.equal(frame, 6);
+});

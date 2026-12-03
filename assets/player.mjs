@@ -103,6 +103,15 @@ export function controllerInput(input, players, buttons) {
   return axis.map((index, i) => [port, index, Math.round(32767 * Math.max(0, input.value * (i === 0 ? 1 : -1)))]);
 }
 
+export async function waitForGameFrames(manager, wait = ms => new Promise(resolve => setTimeout(resolve, ms))) {
+  const initial = manager.getFrameNum();
+  for (let attempt = 0; attempt < 4; attempt++) {
+    await wait(250);
+    if (manager.getFrameNum() - initial >= 5) return;
+  }
+  throw new LaunchResourceError('runtime_stalled', 'The game stopped while starting.');
+}
+
 export async function readScopedContent(fetchAsset, url, method, responseType) {
   const retryDeadline = performance.now() + 90_000;
   for (;;) {
@@ -362,7 +371,16 @@ function startBridge() {
             display.focus?.({ preventScroll: true });
             resolve(emulator);
           };
-          if (!resumeState) { reveal(); return; }
+          if (!resumeState) {
+            // Gambatte can signal start on WebKit before its first sustained
+            // frame sequence. Do not arm checkpoints for a stalled boot.
+            if (emulator.isSafari && launch.core === 'gambatte') {
+              waitForGameFrames(emulator.gameManager).then(reveal, reject);
+            } else {
+              reveal();
+            }
+            return;
+          }
           try {
             emulator.gameManager.loadState(resumeState);
           } catch {

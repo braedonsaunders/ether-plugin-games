@@ -283,7 +283,10 @@ function startBridge() {
       // The pinned loader constructs its own Start control. Hide it before
       // loading the script, then invoke it after installing our core hooks.
       const stylesheet = document.createElement('style');
-      stylesheet.textContent = '.ejs_start_button { display: none !important; }';
+      stylesheet.textContent = `
+        .ejs_start_button { display: none !important; }
+        .ejs_menu_bar, .ejs_virtualGamepad_open { display: none !important; }
+      `;
       document.head.append(stylesheet);
       const bios = Object.fromEntries(launch.bios.filter(file => file.url).map(file => ['/data/system/' + file.name, file.url]));
       Object.assign(window, {

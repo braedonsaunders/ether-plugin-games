@@ -1,7 +1,7 @@
 import {screenSource} from "./screens";
 import {detect, systems} from "./systems";
 import {metadata, metadataVersion} from "./metadata";
-import {fixtureArtwork, landscapeArt, platformItem, type Art} from "./presentation";
+import {fixtureArtwork, gameArtwork, landscapeArt, platformItem, type Art} from "./presentation";
 import {firmware, resolve, runtimeJob} from "./runtime";
 import {homebrewJob,readHomebrew} from "./homebrew";
 
@@ -9,8 +9,8 @@ const browsePath = "/ether/v1/kinds/games/";
 const scanJob = "/ether/job/scan";
 const group = (system:string) => "platform-"+system;
 const presentationRefresh = "/ether/job/presentation-refresh";
-const presentationCursorKey = "presentation/fixture-backdrop/cursor";
-const presentationDoneKey = "presentation/fixture-backdrop/done";
+const presentationCursorKey = "presentation/title-backdrops/cursor";
+const presentationDoneKey = "presentation/title-backdrops/done";
 
 type Folder = {root:string; path:string; cursor?:string; pending?:Entry[]};
 type Entry = {path:string; name:string; dir:boolean; size:number; mtime:number};
@@ -113,7 +113,7 @@ function scanSlice(body:any) {
   if (!scan.seen[parentId]) items.push(platformItem(system));
   items.push({
     id,level:"game",parentId,title:cached.title,...cached.info,
-    art:fixtureArtwork(digest.sha1,system) ?? cached.info.art,
+    art:gameArtwork(fixtureArtwork(digest.sha1,system) ?? cached.info.art,system),
     fields:{...cached.info.fields,system:system.label},
     hints:{system:system.id,path:folder.root+"/"+relative,relative,sha1:cached.sha1,size:digest.size,mtime:digest.modTime,bios:firmware(folder.root,relative,system.bios||[])},
   });
@@ -152,7 +152,7 @@ function refreshPresentation() {
         ...item,
         summary:updated.summary || item.summary,
         year:updated.year || item.year,
-        art:fixtureArtwork(item.hints?.sha1,system) ?? updated.art ?? oldArt,
+        art:gameArtwork(fixtureArtwork(item.hints?.sha1,system) ?? updated.art ?? oldArt,system),
         fields:{...item.fields,...updated.fields,system:system.label},
       }]);
     }

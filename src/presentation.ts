@@ -35,6 +35,15 @@ export function landscapeArt(url:string,width?:number,height?:number):Art[] {
   return ["thumb","backdrop"].map(role=>({role,url,width,height}));
 }
 
+export function gameArtwork(art:Art[]|undefined,system:System):Art[] {
+  const images = art ?? [];
+  if (images.some(image=>image.role==="backdrop")) return images;
+  const gameImage = images.find(image=>image.role==="still") ??
+    images.find(image=>image.role==="thumb") ?? images.find(image=>image.role==="poster");
+  const background = gameImage ?? (system.id==="snes" ? snesBackdrop : platformImage(system));
+  return [...images,{...background,role:"backdrop"}];
+}
+
 export function fixtureArtwork(sha1:string|undefined,system:System):Art[]|undefined {
   if (system.id!=="snes" || sha1!=="5ba63f5842b3d65c10d64521d8c7a4a728d00290") return;
   const screenshot = {
@@ -42,5 +51,5 @@ export function fixtureArtwork(sha1:string|undefined,system:System):Art[]|undefi
     width:646,
     height:506,
   };
-  return [{role:"thumb",...screenshot},{role:"still",...screenshot},snesBackdrop];
+  return [{role:"thumb",...screenshot},{role:"still",...screenshot},{role:"backdrop",...screenshot}];
 }

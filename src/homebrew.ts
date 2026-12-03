@@ -1,5 +1,5 @@
 import { systems } from "./systems";
-import {landscapeArt, platformImage, platformItem, type Art} from "./presentation";
+import {gameArtwork, landscapeArt, platformImage, platformItem, type Art} from "./presentation";
 
 const origin = "https://hh3.gbdev.io";
 const licenseAllowlist = new Set([
@@ -111,7 +111,7 @@ export function manifestItem(row:any, expected:string) {
   return {
     id:"homebrew-"+row.slug,level:"game",parentId:"platform-"+system.id,title:row.title.slice(0,160),summary,
     year:Number.isInteger(year) && year>=1970 && year<=9999 ? year : undefined,
-    art,
+    art:gameArtwork(art,system),
     fields:{system:system.label,developer,players,genre,license,source:row.platform==="NES" ? "NESdev" : "Homebrew Hub"},
     hints:{system:system.id,source:"homebrew",romURL:url,relative:rom.filename,bios:[],players:players ?? 1},
   };

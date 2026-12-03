@@ -1,0 +1,57 @@
+{
+  "cases": [
+    {
+      "name": "health",
+      "path": "/ether/health",
+      "wantStatus": 200,
+      "wantFields": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "scan starts on demand",
+      "method": "POST",
+      "path": "/ether/action/scan",
+      "wantStatus": 200,
+      "wantFields": {
+        "job": "/ether/job/scan"
+      }
+    },
+    {
+      "name": "no ordinary media source",
+      "method": "POST",
+      "path": "/ether/v1/kinds/games/resolve",
+      "wantStatus": 200,
+      "wantFields": {
+        "sources": []
+      }
+    },
+    {
+      "name": "required firmware fails before preparing the runtime",
+      "method": "POST",
+      "path": "/ether/v1/kinds/games/resolve",
+      "body": {
+        "clientLaunch": true,
+        "item": {
+          "hints": {
+            "system": "lynx",
+            "sha1": "fixture",
+            "bios": [
+              {
+                "name": "lynxboot.img",
+                "required": true,
+                "path": ""
+              }
+            ]
+          }
+        }
+      },
+      "wantStatus": 409,
+      "wantFields": {
+        "error": {
+          "code": "bios_missing"
+        }
+      }
+    }
+  ]
+}

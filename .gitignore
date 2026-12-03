@@ -1,0 +1,3 @@
+*.etherpkg
+.ether/
+.DS_Store

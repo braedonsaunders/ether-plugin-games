@@ -1,0 +1,39 @@
+{
+  "fields": [
+    {
+      "key": "igdbClientId",
+      "kind": "secret",
+      "label": "Twitch client ID"
+    },
+    {
+      "key": "igdbClientSecret",
+      "kind": "secret",
+      "label": "Twitch client secret"
+    },
+    {
+      "key": "rawgKey",
+      "kind": "secret",
+      "label": "RAWG API key"
+    },
+    {
+      "key": "scanInterval",
+      "kind": "select",
+      "label": "Scan schedule",
+      "default": "off",
+      "options": [
+        {
+          "value": "off",
+          "label": "Manual only"
+        },
+        {
+          "value": "24",
+          "label": "Daily"
+        },
+        {
+          "value": "168",
+          "label": "Weekly"
+        }
+      ]
+    }
+  ]
+}

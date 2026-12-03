@@ -1,0 +1,348 @@
+import { attachControllers } from './controller.mjs';
+
+// Ether serves this module inside the scoped Games player document.
+const protocol = 'ether.games';
+const headers = { 'Content-Type': 'application/octet-stream' };
+const bytesEqual = (a, b) => a && b && a.length === b.length && a.every((byte, index) => byte === b[index]);
+
+export class SaveConflict extends Error {
+  constructor(key, revision) {
+    super('Another device updated this save. Your local copy is still open.');
+    this.key = key;
+    this.revision = revision;
+  }
+}
+
+/** Keep local copies and revisions by slot across ticket renewals. */
+export class SaveSync {
+  #revisions = new Map();
+  #synced = new Map();
+  #pending = new Map();
+  #conflicts = new Map();
+
+  constructor(fetch) {
+    this.fetch = fetch;
+  }
+
+  async #read(url) {
+    const response = await this.fetch(url, { credentials: 'omit', redirect: 'error' });
+    if (response.status === 404) return { bytes: null, revision: null };
+    if (!response.ok) throw new Error('Could not read the saved game');
+    const revision = response.headers.get('ETag');
+    if (!revision) throw new Error('Save revision is missing');
+    return { bytes: new Uint8Array(await response.arrayBuffer()), revision };
+  }
+
+  async read(key, url) {
+    const { bytes, revision } = await this.#read(url);
+    this.#revisions.set(key, revision);
+    this.#synced.set(key, bytes);
+    return bytes;
+  }
+
+  async write(key, url, bytes, { compatibility, overwrite = false } = {}) {
+    // A previously conflicted slot keeps the original pending copy until the viewer decides.
+    const conflict = this.#conflicts.get(key);
+    if (conflict && !overwrite) throw conflict;
+    const local = (conflict ? this.#pending.get(key) : bytes)?.slice();
+    if (!local || (!conflict && bytesEqual(local, this.#synced.get(key)))) return;
+    this.#pending.set(key, local);
+    const revision = conflict ? conflict.revision : this.#revisions.get(key);
+    const response = await this.fetch(url, {
+      method: 'PUT',
+      credentials: 'omit',
+      redirect: 'error',
+      headers: {
+        ...headers,
+        ...(revision ? { 'If-Match': revision } : { 'If-None-Match': '*' }),
+        ...(compatibility ? { 'X-Ether-State-Compatibility': compatibility } : {}),
+      },
+      body: local,
+    });
+    if (response.status === 412) {
+      // Read the competing revision but never replace the local copy or retry without a decision.
+      const { revision } = await this.#read(url);
+      const next = new SaveConflict(key, revision);
+      this.#conflicts.set(key, next);
+      throw next;
+    }
+    if (response.status !== 204) throw new Error('Could not write the saved game');
+    const updated = response.headers.get('ETag');
+    if (!updated) throw new Error('Save acknowledgment has no revision');
+    this.#revisions.set(key, updated);
+    this.#synced.set(key, local);
+    this.#pending.delete(key);
+    this.#conflicts.delete(key);
+  }
+}
+
+/** RetroPad numbering used by the pinned EmulatorJS core. */
+export function controllerInput(input, players, buttons) {
+  if (!input || !Number.isInteger(input.slot) || input.slot < 1 || input.slot > players) return [];
+  const port = input.slot - 1;
+  const labels = ['B', 'Y', 'Select', 'Start', 'Up', 'Down', 'Left', 'Right', 'A', 'X', 'L', 'R', 'L2', 'R2', 'L3', 'R3'];
+  const axes = { lx: [16, 17], ly: [18, 19], rx: [20, 21], ry: [22, 23] };
+  if (input.type === 'button' && typeof input.down === 'boolean' && buttons.includes(input.button)) {
+    const index = labels.indexOf(input.button);
+    return index === -1 ? [] : [[port, index, input.down ? 1 : 0]];
+  }
+  const axis = input.type === 'axis' && Object.hasOwn(axes, input.axis) && axes[input.axis];
+  if (!axis || !Number.isFinite(input.value) || Math.abs(input.value) > 1) return [];
+  return axis.map((index, i) => [port, index, Math.round(32767 * Math.max(0, input.value * (i === 0 ? 1 : -1)))]);
+}
+
+async function installCore(launch, emulator) {
+  const folder = new URL('cores/', launch.runtime.dataUrl);
+  const read = async (path) => {
+    const response = await fetch(new URL(path, folder), { credentials: 'omit', redirect: 'error' });
+    if (!response.ok) throw new Error('Could not load the game core');
+    return response;
+  };
+  const report = await read('reports/' + launch.core + '.json').then(response => response.json()).catch(() => ({}));
+  const needsWebGL2 = emulator.requiresWebGL2(launch.core);
+  if (emulator.requiresThreads(launch.core) || (needsWebGL2 && !emulator.supportsWebgl2)) {
+    throw new Error('The game core requires an unavailable browser feature');
+  }
+  emulator.webgl2Enabled = emulator.supportsWebgl2 && (needsWebGL2 || report.options?.defaultWebGL2 === true);
+  const variant = launch.core + (emulator.webgl2Enabled ? '' : '-legacy');
+  const { files } = await read(variant + '-wasm.data').then(response => response.json());
+  if (!Array.isArray(files) || files.length > 16 ||
+      files.some(name => typeof name !== 'string' || !/^[\w.-]+$/.test(name) || name === '.' || name === '..')) {
+    throw new Error('Invalid game core manifest');
+  }
+  const extracted = await Promise.all(files.map(async name => [name, await read('extracted/' + variant + '/' + name)]));
+  const assets = new Map(extracted);
+  const js = extracted.find(([name]) => name.endsWith('.js') && !name.endsWith('.worker.js'))?.[1];
+  const wasm = extracted.find(([name]) => name.endsWith('.wasm'))?.[1];
+  if (!js || !wasm || !assets.has('core.json') || !assets.has('build.json')) throw new Error('Incomplete game core');
+  const core = await assets.get('core.json').json();
+  emulator.checkCoreCompatibility(await assets.get('build.json').json());
+  emulator.extensions = core.extensions;
+  emulator.coreName = core.name;
+  emulator.repository = core.repo;
+  emulator.defaultCoreOpts = core.options || {};
+  emulator.enableMouseLock = false;
+  emulator.retroarchOpts = core.retroarchOpts;
+  emulator.saveFileExt = core.save;
+  emulator.license = await assets.get('license.txt')?.text();
+  emulator.initGameCore(new Uint8Array(await js.arrayBuffer()), new Uint8Array(await wasm.arrayBuffer()));
+}
+
+function startBridge() {
+  let launch = window.ETHER_LAUNCH;
+  const parentOrigin = window.ETHER_PARENT_ORIGIN;
+  const native = parent === window;
+  if (!launch || (!native && !parentOrigin)) return;
+  let nonce;
+  let ready = false;
+  let timer;
+  let queue = Promise.resolve();
+  const saves = new SaveSync(fetch);
+  const send = (type, id, payload) => {
+    const packet = JSON.stringify({ protocol, version: 1, type, nonce, id, payload });
+    if (!native) parent.postMessage(packet, parentOrigin);
+    else if (window.VelaEmbed) window.VelaEmbed.postMessage(packet);
+    else window.webkit?.messageHandlers?.velaEmbed?.postMessage(packet);
+  };
+  const controllers = attachControllers({
+    getDescriptor: () => launch,
+    getGameManager: () => emulator?.gameManager,
+    emit: (type, payload) => send(type, undefined, payload),
+  });
+  const fail = (id, error) => {
+    const conflict = error instanceof SaveConflict;
+    send('error', id, {
+      code: conflict ? 'save_conflict' : 'game_failed',
+      message: conflict ? error.message : 'The game operation failed.',
+      ...(conflict && { key: error.key }),
+    });
+  };
+
+  function boot(sram, muted) {
+    return new Promise((resolve, reject) => {
+      // EmulatorJS 4.2.3 probes these even with its persistence settings disabled.
+      Object.defineProperty(window, 'localStorage', { value: undefined });
+      Object.defineProperty(window, 'indexedDB', { value: undefined });
+      Object.defineProperty(navigator, 'wakeLock', { value: undefined });
+      const bios = Object.fromEntries(launch.bios.filter(file => file.url).map(file => ['/data/system/' + file.name, file.url]));
+      Object.assign(window, {
+        EJS_player: '#game',
+        EJS_core: launch.core,
+        EJS_gameUrl: launch.romUrl,
+        EJS_gameName: 'Vela game',
+        EJS_pathtodata: launch.runtime.dataUrl,
+        EJS_defaultOptions: launch.coreOptions,
+        EJS_externalFiles: bios,
+        EJS_disableAutoLang: false,
+        EJS_disableDatabases: true,
+        EJS_disableLocalStorage: true,
+        EJS_hideSettings: true,
+        EJS_noAutoFocus: true,
+        EJS_threads: false,
+        EJS_volume: muted ? 0 : 0.5,
+        EJS_Buttons: Object.fromEntries(['playPause', 'restart', 'mute', 'settings', 'fullscreen', 'saveState', 'loadState',
+          'saveSavFiles', 'loadSavFiles', 'screenRecord', 'screenshot', 'exitEmulation', 'netplay', 'cacheManager'].map(key => [key, false])),
+        EJS_ready() {
+          const emulator = window.EJS_emulator;
+          const originalError = emulator.startGameError.bind(emulator);
+          emulator.startGameError = (text) => {
+            originalError(text);
+            reject(new Error('EmulatorJS did not start'));
+          };
+          window.EJS_GameManager.prototype.mountFileSystems = async function () {
+            this.mkdir('/data');
+            this.mkdir('/data/saves');
+            this.FS.mount(this.FS.filesystems.MEMFS, {}, '/data/saves');
+          };
+          // ROM files and any arcade ZIP are already in the format the selected core consumes.
+          window.EJS_COMPRESSION.prototype.decompress = async (data, _progress, onFile) => {
+            onFile?.('!!notCompressedData', data);
+            return { '!!notCompressedData': data };
+          };
+          const start = emulator.startGame.bind(emulator);
+          emulator.startGame = () => {
+            if (sram) {
+              const file = emulator.fileName.split('/').pop().replace(/\.[^.]+$/, '');
+              const extension = emulator.saveFileExt || 'srm';
+              emulator.gameManager.writeFile('/data/saves/' + file + '.' + extension, sram);
+            }
+            start();
+          };
+          emulator.downloadGameCore = () => installCore(launch, emulator).catch(reject);
+          document.querySelector('.ejs_start_button')?.click();
+        },
+        EJS_onGameStart() {
+          const emulator = window.EJS_emulator;
+          if (sram) {
+            // Some cores use a different SRAM filename than RetroArch's pre-start default.
+            emulator.gameManager.writeFile(emulator.gameManager.getSaveFilePath(), sram);
+            emulator.gameManager.loadSaveFiles();
+          }
+          if (muted) emulator.setVolume(0);
+          resolve(emulator);
+        },
+      });
+      const script = document.createElement('script');
+      script.src = launch.runtime.loaderUrl;
+      script.crossOrigin = 'anonymous';
+      script.onerror = () => reject(new Error('Could not load EmulatorJS'));
+      document.head.append(script);
+    });
+  }
+
+  let emulator;
+  const slotUrl = slot => launch.saves.stateUrlTemplate.replace('{slot}', String(slot));
+  const flush = overwrite => {
+    const sram = emulator.gameManager.getSaveFile();
+    if (sram?.length) return saves.write('sram', launch.saves.sramUrl, sram, { overwrite });
+  };
+
+  async function run(command) {
+    const { type, id, payload } = command;
+    if (type === 'init') {
+      emulator = await boot(await saves.read('sram', launch.saves.sramUrl), payload?.muted === true);
+      ready = true;
+      timer = setInterval(() => {
+        queue = queue.then(() => ready && flush(false)).catch(error => fail(undefined, error));
+      }, 15_000);
+      send('ack', id);
+      send('ready');
+      return;
+    }
+    if (!ready) throw new Error('The game is still starting');
+    const manager = emulator.gameManager;
+    const slot = payload?.slot;
+    if (type === 'captureState' || type === 'loadState') {
+      if (!Number.isInteger(slot) || slot < launch.saves.firstSlot || slot > launch.saves.lastSlot) throw new Error('Invalid save slot');
+    }
+    switch (type) {
+      case 'pause':
+        emulator.pause();
+        await flush(payload?.overwrite === true);
+        break;
+      case 'resume':
+        emulator.play();
+        break;
+      case 'captureState':
+        await saves.write('state:' + slot, slotUrl(slot), manager.getState(), {
+          compatibility: launch.saves.compatibilityKey, overwrite: payload?.overwrite === true,
+        });
+        break;
+      case 'loadState': {
+        const state = await saves.read('state:' + slot, slotUrl(slot));
+        if (!state) throw new Error('The state slot is empty');
+        manager.loadState(state);
+        break;
+      }
+      case 'renew':
+        if (payload.titleId !== launch.titleId || payload.saves.compatibilityKey !== launch.saves.compatibilityKey) {
+          throw new Error('The running game has changed');
+        }
+        launch = payload;
+        controllers.renew();
+        break;
+      case 'quit':
+        emulator.pause();
+        await flush(payload?.overwrite === true);
+        ready = false;
+        clearInterval(timer);
+        controllers.close();
+        send('quit');
+        break;
+      case 'controllersClose':
+        controllers.close();
+        break;
+      case 'reserveController':
+      case 'revokeController':
+        await controllers.command(type, payload);
+        break;
+      case 'controllerInput':
+        controllers.inject(payload);
+        break;
+      default:
+        throw new Error('Unknown game command');
+    }
+    send('ack', id);
+  }
+
+  function receive(raw) {
+    let message;
+    try { message = JSON.parse(raw); } catch { return; }
+    if (message?.protocol !== protocol || message.version !== 1 || typeof message.id !== 'string') return;
+    if (!nonce && message.type === 'init' && /^[a-f\d]{32}$/.test(message.nonce)) {
+      nonce = message.nonce;
+      clearInterval(hello);
+    } else if (!nonce || message.nonce !== nonce || message.type === 'init') {
+      return;
+    }
+    queue = queue.then(() => run(message)).catch(error => fail(message.id, error));
+  }
+  if (native) {
+    window.velaGameCommand = receive;
+    window.velaGameController = raw => {
+      if (!ready) return;
+      try {
+        const event = JSON.parse(raw);
+        if (event.slot === 1) {
+          const mapped = controllerInput(event, launch.controller.players, launch.controller.buttons);
+          for (const input of mapped) emulator.gameManager.simulateInput(...input);
+        } else {
+          controllers.inject(event);
+        }
+      } catch { /* ignore malformed controller messages */ }
+    };
+  }
+  else window.addEventListener('message', event => {
+    if (event.source === parent && event.origin === parentOrigin && typeof event.data === 'string') receive(event.data);
+  });
+  window.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && ready) {
+      event.preventDefault();
+      send('menu');
+    }
+  }, true);
+  const hello = setInterval(() => send('hello'), 350);
+  send('hello');
+}
+
+if (typeof window !== 'undefined') startBridge();

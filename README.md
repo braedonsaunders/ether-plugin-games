@@ -1,0 +1,38 @@
+# Ether Games
+
+Ether Games imports owner-supplied ROMs from granted folders. It organizes
+titles by platform and optionally looks up descriptions and artwork through
+IGDB and RAWG. Vela plays titles in its isolated browser player. SRAM and ten
+save-state slots follow the viewer from device to device.
+
+## Setup
+
+Requires Ether **0.3.31** and a Vela client with the Games play contract.
+
+1. Install the package and grant read access to each ROM folder under Plugins.
+2. Arrange ambiguous formats by platform, for example
+   `ROMs/nes/`, `ROMs/ps1/`, `ROMs/fbneo/` and `ROMs/mame2003plus/`.
+   Place owner-supplied firmware in the system folder alongside its ROM,
+   or in `bios/` at the root of the grant.
+3. Optionally enter Twitch client credentials (for IGDB) and a RAWG API
+   key in plugin settings. The scan can run without them.
+4. Open **ROM library** on the plugin page and choose **Scan ROM folders**.
+   The default schedule is manual. The owner can opt in to daily or weekly scans.
+
+Use single-file disc images for PS1 and PC Engine CD. Non-arcade ZIPs must
+contain one regular ROM (without extra files). Arcade ZIPs are core-specific
+ROM sets and the game filename must match the set name. Firmware and ROMs
+are provided by the owner. The first launch prepares the pinned EmulatorJS
+release for the chosen core. Subsequent launches reuse the cached files.
+
+Plex, Jellyfin, and Emby publish the library with browse-only photo
+presentations. Vela uses the game and system roles. Phone controllers
+use the pad bundle in `assets/pad`, over the direct native TV connection
+or Ether's scoped relay. The pad needs no Ether account.
+
+The gameplay flow is inspired by [JellyEmu](https://github.com/Jellyfin-PG/JellyEmu).
+[EmulatorJS](https://github.com/EmulatorJS/EmulatorJS/tree/v4.2.3) and its
+cores are separately downloaded at first play. The upstream and per-core
+licenses accompany the cached runtime files.
+
+RomM, Playnite, VR, internet NetPlay and threaded cores are outside v1.

@@ -1,0 +1,18 @@
+:root { color-scheme: dark; font-family: system-ui, sans-serif; background: #101525; color: #f5f7ff; }
+* { box-sizing: border-box; touch-action: none; user-select: none; -webkit-user-select: none; }
+body { margin: 0; overflow: hidden; height: 100dvh; display: flex; flex-direction: column; padding: 10px max(12px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); }
+header { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 4px 4px 12px; }
+header span { color: #b1bdd8; }
+main { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr minmax(120px, .65fr) 1fr; align-items: center; gap: 12px; }
+.zone { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; }
+.dpad { display: grid; grid-template: repeat(3,1fr) / repeat(3,1fr); gap: 3px; }
+.dpad button[data-name="Up"] { grid-area: 1 / 2; }
+.dpad button[data-name="Left"] { grid-area: 2 / 1; }
+.dpad button[data-name="Right"] { grid-area: 2 / 3; }
+.dpad button[data-name="Down"] { grid-area: 3 / 2; }
+button { font: inherit; font-weight: 700; color: inherit; background: #263b62; border: 1px solid #50699a; border-radius: 999px; min-width: 42px; min-height: 42px; width: clamp(42px, 8vmin, 70px); height: clamp(42px, 8vmin, 70px); padding: 3px; -webkit-tap-highlight-color: transparent; }
+button[aria-pressed="true"] { background: #b9d0ff; color: #101525; }
+.utility button { font-size: 12px; background: #32394f; }
+.stick { position: relative; flex: 0 0 clamp(52px, 17vmin, 100px); aspect-ratio: 1; background: #17233b; border: 2px solid #50699a; border-radius: 50%; }
+.stick i { position: absolute; left: 50%; top: 50%; width: 40%; aspect-ratio: 1; background: #8da8dd; border-radius: 50%; transform: translate(-50%, -50%); }
+@media (orientation: portrait) { main { grid-template-columns: 1fr; overflow: clip; } }

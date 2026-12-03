@@ -1,0 +1,142 @@
+import {detect, systems} from "./systems";
+import {metadata} from "./metadata";
+import {firmware, resolve, runtimeJob} from "./runtime";
+
+const browsePath = "/ether/v1/kinds/games/";
+const scanJob = "/ether/job/scan";
+const group = (system:string) => "platform-"+system;
+
+type Folder = {root:string; path:string; cursor?:string; pending?:Entry[]};
+type Entry = {path:string; name:string; dir:boolean; size:number; mtime:number};
+type Scan = {id:string; roots:string[]; root:number; folders:Folder[]; seen: Record<string,boolean>; prune?:boolean; cursor?:string; hashID?:string};
+
+function stableID(root:string,path:string) {
+  // A stable path identity deliberately survives a ROM replacement at the
+  // same location. A separate content digest gates save-state compatibility.
+  const text = root+"\u0000"+path;
+  let a = 0x811c9dc5;
+  let b = 0x9e3779b9;
+  for (let index=0;index<text.length;index++) {
+    a=Math.imul(a^text.charCodeAt(index),0x01000193);
+    b=Math.imul(b^text.charCodeAt(text.length-1-index),0x01000193);
+  }
+  return "rom-"+(a>>>0).toString(16).padStart(8,"0")+(b>>>0).toString(16).padStart(8,"0");
+}
+
+function titleOf(filename:string) {
+  return filename.replace(/\.[^.]+$/,"").replace(/\s*[([][^()\[\]]*[)\]]\s*/g," ").replace(/_/g," ").trim() || filename;
+}
+
+function later(scan:Scan,message:string) {
+  return {continueInMs:100,continuation:scan,progress:message};
+}
+function prune(scan:Scan) {
+  const page = ether.kinds.items("games",scan.cursor||"",100);
+  const oldGames = (page.items||[]).filter((item:any) =>
+    item.level==="game" && JSON.parse(ether.kv.get("scan/"+item.id)||"null")?.seen!==scan.id);
+
+  const oldGroups = (page.items||[]).filter((item:any)=>item.level==="system"&&!scan.seen[item.id]);
+  const stale = oldGames.concat(oldGroups).map((item:any)=>item.id);
+  if (stale.length) {
+    ether.kinds.delete("games",stale);
+    for (const item of oldGames) ether.kv.delete("scan/"+item.id);
+  }
+  if (page.nextCursor) return later({...scan,cursor:page.nextCursor},"Removing titles missing from the selected folders.");
+  return {done:true};
+}
+
+function scanSlice(body:any) {
+  const scan:Scan = body.continuation || {id:String(Date.now()),roots:ether.folders.roots(),root:0,folders:[],seen:{}};
+  if (!scan.roots.length) return {failed:"Pick a ROM folder under the plugin’s folder permissions before scanning."};
+  if (!body.continuation) ether.kv.put("scan/started",scan.id);
+  if (scan.prune) return prune(scan);
+  if (!scan.folders.length) {
+    if (scan.root >= scan.roots.length) return later({...scan,prune:true},"Checking the catalogue.");
+    scan.folders.push({root:scan.roots[scan.root++],path:""});
+  }
+  const folder=scan.folders[scan.folders.length-1];
+  if (!folder.pending) {
+    const page=ether.folders.list(folder.root,folder.path,{limit:24,cursor:folder.cursor});
+    folder.pending=page.entries || [];
+    folder.cursor=page.nextCursor;
+  }
+  const entry=folder.pending[0];
+  if (!entry) {
+    folder.pending=undefined;
+    if (!folder.cursor) scan.folders.pop();
+    return later(scan,"Reading ROM folders.");
+  }
+  const relative=folder.path ? folder.path+"/"+entry.name : entry.name;
+  if (entry.dir) {
+    folder.pending.shift();
+    if (entry.name.toLowerCase() !== "bios" && !entry.name.startsWith(".") && folder.path.split("/").length < 24) {
+      scan.folders.push({root:folder.root,path:relative});
+    }
+    return later(scan,"Reading ROM folders.");
+  }
+  const system=detect(folder.root,relative);
+  if (!system || !entry.size || entry.name.startsWith(".") || systems.some(s=>s.bios?.some(b=>b.name.toLowerCase()===entry.name.toLowerCase()))) {
+    folder.pending.shift();
+    return later(scan,"Reading ROM folders.");
+  }
+  const id=stableID(folder.root,relative);
+  const hintKey="scan/"+id;
+  let cached=JSON.parse(ether.kv.get(hintKey)||"null");
+  let digest;
+  if (entry.size > 256*1024*1024) {
+    if (!scan.hashID) {
+      scan.hashID=ether.folders.hashStart(folder.root,relative,{algorithms:["sha1"]}).id;
+      return later(scan,"Reading a large ROM.");
+    }
+    const job=ether.folders.hashPoll(scan.hashID);
+    if (!["done","canceled","error"].includes(job.state)) return {...later(scan,"Reading a large ROM."),continueInMs:1000};
+    if (job.state!=="done") return {failed:"A ROM changed or could not be read during the scan."};
+    digest=job.result;
+    scan.hashID=undefined;
+  } else {
+    digest=ether.folders.hash(folder.root,relative,{algorithms:["sha1"]});
+  }
+  if (!cached || cached.sha1!==digest.sha1 || cached.system!==system.id || (!cached.info.summary&&!cached.info.art)) {
+    const title=titleOf(entry.name);
+    cached={title,info:metadata(title,system),system:system.id,sha1:digest.sha1};
+  }
+  cached.seen=scan.id;
+  ether.kv.put(hintKey,JSON.stringify(cached));
+  const parentId=group(system.id);
+  const items:any[]=[];
+  if (!scan.seen[parentId]) items.push({id:parentId,level:"system",title:system.label,fields:{system:system.label}});
+  items.push({
+    id,level:"game",parentId,title:cached.title,...cached.info,fields:{system:system.label},
+    hints:{system:system.id,path:folder.root+"/"+relative,relative,sha1:cached.sha1,size:digest.size,mtime:digest.modTime,bios:firmware(folder.root,relative,system.bios||[])},
+  });
+  ether.kinds.upsert("games",items);
+  scan.seen[parentId]=true;
+  folder.pending.shift();
+  return later(scan,"Imported "+cached.title+".");
+}
+
+function reply(body:any) {return {status:200,body};}
+export function handle(req:any) {
+  const body=typeof req.body==="string" ? JSON.parse(req.body || "{}") : req.body || {};
+  if (req.path==="/ether/health") return reply({status:"ok"});
+  if (req.path==="/ether/configure") return reply({errors:{}});
+  if (req.path==="/ether/view/library") return reply({title:"$t:library",spec:{
+    specVersion:1,layout:"detail",header:[{kind:"page-header",title:"$t:library"}],
+    body:[{kind:"widget",widget:"ether.actionButton",props:{label:"$t:scan",action:"scan"}}],
+  }});
+  if (req.path==="/ether/action/scan") return reply({job:scanJob});
+  if (req.path==="/ether/action/scheduled-scan") {
+    const interval=Number(ether.settings.get().scanInterval);
+    if (interval!==24 && interval!==168) return reply({});
+    const last=Number(ether.kv.get("scan/started")||0);
+    if (Date.now()-last<interval*3600000) return reply({});
+    return reply({job:scanJob});
+  }
+  if (req.path===scanJob) {
+    try {return reply(scanSlice(body));} catch { return reply({failed:"Could not finish the ROM scan. Check the folder permissions and plugin resource limits."}); }
+  }
+  if (req.path==="/ether/job/runtime") return runtimeJob(body);
+  if (req.path===browsePath+"resolve") return resolve(body);
+  return {status:404,body:{error:{code:"not_found",message:"Route not found."}}};
+}
+(globalThis as any).handle=handle;

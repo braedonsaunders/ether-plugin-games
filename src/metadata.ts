@@ -62,7 +62,10 @@ function igdb(title: string, system: System): Metadata | null {
     return null;
   }
   const row = rows.find((entry:any) => normalized(entry.name) === normalized(title));
-  if (!row) return null;
+  return row ? igdbMetadata(row,system) : null;
+}
+
+function igdbMetadata(row:any,system:System):Metadata {
   const cover = row.cover?.image_id;
   const developers = names(row.involved_companies?.filter((entry:any)=>entry.developer).map((entry:any)=>entry.company));
   const genre = names(row.genres);
@@ -118,4 +121,28 @@ export function metadata(title:string,system:System):Metadata {
       source:[primary?.fields?.source,secondary?.fields?.source].filter(Boolean).join(", ") || undefined,
     },
   };
+}
+
+// Optional enrichment uses one IGDB query per bounded discovery page.
+export function catalogueMetadata(titles:string[],system:System):Array<Metadata|undefined> {
+  if (!titles.length || !system.igdb) return [];
+  try {
+    const id = ether.secret.get("igdbClientId");
+    const secret = ether.secret.get("igdbClientSecret");
+    if (!id || !secret) return [];
+    const bearer = token(id,secret);
+    if (!bearer) return [];
+    const names = titles.map(title=>JSON.stringify(title.replace(/[\u0000-\u001f;\\]/g," "))).join(",");
+    const rows = call({
+      method:"POST",url:"https://api.igdb.com/v4/games",
+      headers:{"Client-ID":id,Authorization:"Bearer "+bearer},
+      body:`fields name,summary,first_release_date,cover.image_id,genres.name,involved_companies.developer,involved_companies.company.name,multiplayer_modes.platform,multiplayer_modes.offlinemax,multiplayer_modes.offlinecoopmax,game_modes.name; where platforms = (${system.igdb}) & name = (${names}); limit 100;`,
+    });
+    if (!Array.isArray(rows)) return [];
+    const indexed = new Map(rows.filter(row=>typeof row?.name==="string").map(row=>[normalized(row.name),row]));
+    return titles.map(title=>{
+      const row = indexed.get(normalized(title));
+      return row ? igdbMetadata(row,system) : undefined;
+    });
+  } catch { return []; }
 }

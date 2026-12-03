@@ -5,6 +5,16 @@ import { QuickResume, checkpointThumbnail } from './quick-resume.mjs';
 // Ether serves this module inside the scoped Games player document.
 const protocol = 'ether.clientLaunch';
 const headers = { 'Content-Type': 'application/octet-stream' };
+
+class LaunchResourceError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.code = code;
+  }
+}
+
+const playRequired = () => new LaunchResourceError('play_required', 'Start playback to load this content.');
+
 const bytesEqual = (a, b) => a && b && a.length === b.length && a.every((byte, index) => byte === b[index]);
 
 export class SaveConflict extends Error {
@@ -91,6 +101,33 @@ export function controllerInput(input, players, buttons) {
   const axis = input.type === 'axis' && Object.hasOwn(axes, input.axis) && axes[input.axis];
   if (!axis || !Number.isFinite(input.value) || Math.abs(input.value) > 1) return [];
   return axis.map((index, i) => [port, index, Math.round(32767 * Math.max(0, input.value * (i === 0 ? 1 : -1)))]);
+}
+
+export async function readScopedContent(fetchAsset, url, method, responseType) {
+  const retryDeadline = performance.now() + 90_000;
+  for (;;) {
+    const response = await fetchAsset(url, { method, credentials: 'omit', redirect: 'error' });
+    if (response.ok) {
+      return {
+        data: method === 'HEAD' ? null : responseType === 'arraybuffer' ? await response.arrayBuffer() : await response.text(),
+        headers: { 'content-length': response.headers.get('Content-Length') },
+      };
+    }
+    if (response.status === 503 && performance.now() < retryDeadline) {
+      const delay = Math.min(10, Math.max(1, Number(response.headers.get('Retry-After')) || 3));
+      await new Promise(resolve => setTimeout(resolve, delay * 1000));
+      continue;
+    }
+    const error = method === 'HEAD' ? {} : (await response.json().catch(() => ({})))?.error;
+    if (response.status === 409 && (error?.code === 'play_required' || method === 'HEAD')) throw playRequired();
+    if (response.status === 507) {
+      throw new LaunchResourceError('source_too_large', 'The selected file does not fit in the media cache budget.');
+    }
+    if (response.status === 503) {
+      throw new LaunchResourceError('preparing', 'The configured source is still preparing the release.');
+    }
+    throw new LaunchResourceError('source_unavailable', 'The selected file could not be opened.');
+  }
 }
 
 async function installCore(launch, emulator) {
@@ -212,8 +249,8 @@ function startBridge() {
       confirmation = { token, key: operationKey(request.type, request.payload) };
     }
     send('error', id, {
-      code: conflict ? 'save_conflict' : 'game_failed',
-      message: conflict ? error.message : 'The game operation failed.',
+      code: conflict ? 'save_conflict' : error instanceof LaunchResourceError ? error.code : 'game_failed',
+      message: conflict || error instanceof LaunchResourceError ? error.message : 'The game operation failed.',
       ...(conflict && request && { confirmation: { label: 'Overwrite remote save', token: confirmation.token } }),
     });
   };
@@ -282,6 +319,16 @@ function startBridge() {
           window.EJS_COMPRESSION.prototype.decompress = async (data, _progress, onFile) => {
             onFile?.('!!notCompressedData', data);
             return { '!!notCompressedData': data };
+          };
+          const download = emulator.downloadFile?.bind(emulator);
+          if (download && launch.releaseSource) emulator.downloadFile = async (url, progress, absolute, options) => {
+            if (url !== launch.romUrl) return download(url, progress, absolute, options);
+            try {
+              return await readScopedContent(fetchAsset, url, options.method, options.responseType);
+            } catch (error) {
+              reject(error);
+              return -1;
+            }
           };
           const start = emulator.startGame.bind(emulator);
           emulator.startGame = () => {
@@ -382,6 +429,7 @@ function startBridge() {
     const { type, id, payload } = command;
     if (type === 'init') {
       layout.update(payload?.reserved);
+      if (launch.prefetchOnly) throw playRequired();
       send('startupProgress', undefined, { phase: 'loading' });
       send('controls', undefined, { keyboard: keyboard.map(({code,key,label}) => ({code,key,label})) });
       quickResume = new QuickResume({

@@ -5,7 +5,7 @@ const nonce = 'a'.repeat(32);
 const parentOrigin = 'https://client.example';
 const protocol = 'ether.clientLaunch';
 
-async function player(t, framed, handleFetch, resume) {
+async function player(t, framed, handleFetch, resume, prefetchOnly) {
   const outbound = [];
   const inputs = [];
   const requests = [];
@@ -53,7 +53,7 @@ async function player(t, framed, handleFetch, resume) {
       compatibilityKey: 'fixture', firstSlot: 1, lastSlot: 2,
     },
     controller: { players: 4, buttons: ['A'] },
-    resume,
+    resume, prefetchOnly,
   };
   const window = {
     ETHER_LAUNCH: launch, ETHER_PARENT_ORIGIN: parentOrigin,
@@ -306,4 +306,26 @@ test('the bridge restores before revealing the canvas and checkpoints periodic, 
   assert.deepEqual(outbound.slice(-2).map(event => [event.type, event.id]), [['ack','back'], ['quit', undefined]]);
   assert.equal(requests.filter(([url]) => url.endsWith('/commit')).length, 3);
   assert.equal(requests.filter(([url]) => url.includes('/states/')).length, 0);
+});
+
+test('an incomplete prefetch returns the nonce-bound init error without opening content', async t => {
+  const { outbound, requests, send, settle } = await player(t, true, undefined, undefined, true);
+  send({type: 'init', id:'open', payload: {muted:true}});
+  await settle();
+  assert.equal(outbound.at(-1).type, 'error');
+  assert.equal(outbound.at(-1).id, 'open');
+  assert.equal(outbound.at(-1).nonce, nonce);
+  assert.equal(outbound.at(-1).payload.code, 'play_required');
+  assert.equal(requests.length, 0);
+});
+
+test('a formerly warm release preserves a scoped play_required response', async () => {
+  const { readScopedContent } = await import('../assets/player.mjs');
+  await assert.rejects(
+    readScopedContent(async (_, options) => {
+      assert.equal(options.credentials, 'omit');
+      return Response.json({error: {code:'play_required'}}, {status:409});
+    }, 'https://ether.example/launch/payload', 'GET','arraybuffer'),
+    {code:'play_required'},
+  );
 });

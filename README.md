@@ -69,3 +69,19 @@ catalogue entries in place.
 With provider keys configured, ROM metadata and artwork can come from
 [IGDB](https://www.igdb.com/) and [RAWG](https://rawg.io/). IGDB supplies box
 covers. RAWG supplies landscape background art and supplementary metadata.
+
+## Discovery and configured sources
+
+Choose a discovery platform in Games settings, then run **Import discovery
+catalogue** on the plugin page. This imports English catalogue metadata from
+[Wikidata](https://www.wikidata.org/wiki/Help:Linked_Data_Interface) without an
+API key. The existing optional IGDB settings add platform-matched descriptions
+and covers. Imported entries appear beside folder and homebrew titles.
+
+On Play, Ether searches the owner's configured indexers in the
+[Newznab Console categories](https://newznab.readthedocs.io/en/latest/misc/api.html#predefined-categories).
+Games matches a supported payload by title and platform, then Ether opens it
+using the owner's current Usenet or debrid policy. Usenet uses the NZB vault.
+A matching file inside a supported archive is selected by its exact path.
+Ether caches the selected bytes in the Games library's media cache. Watching
+a title page can warm local assets only.

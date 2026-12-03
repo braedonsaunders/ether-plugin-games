@@ -4,6 +4,7 @@ import {metadata, metadataVersion} from "./metadata";
 import {fixtureArtwork, gameArtwork, landscapeArt, platformItem, type Art} from "./presentation";
 import {firmware, resolve, runtimeJob} from "./runtime";
 import {homebrewJob,readHomebrew} from "./homebrew";
+import {discoveryJob} from "./discovery";
 
 const browsePath = "/ether/v1/kinds/games/";
 const scanJob = "/ether/job/scan";
@@ -39,9 +40,9 @@ function later(scan:Scan,message:string) {
 function prune(scan:Scan) {
   const page = ether.kinds.items("games",scan.cursor||"",100);
   const oldGames = (page.items||[]).filter((item:any) =>
-    item.level==="game" && item.hints?.source!=="homebrew" && JSON.parse(ether.kv.get("scan/"+item.id)||"null")?.seen!==scan.id);
+    item.level==="game" && !["homebrew","indexed"].includes(item.hints?.source) && JSON.parse(ether.kv.get("scan/"+item.id)||"null")?.seen!==scan.id);
 
-  const oldGroups = (page.items||[]).filter((item:any)=>item.level==="system"&&!scan.seen[item.id]&&!ether.kv.get("homebrew/"+item.id));
+  const oldGroups = (page.items||[]).filter((item:any)=>item.level==="system"&&!scan.seen[item.id]&&!ether.kv.get("homebrew/"+item.id)&&!ether.kv.get("discovery/"+item.id));
   const stale = oldGames.concat(oldGroups).map((item:any)=>item.id);
   if (stale.length) {
     ether.kinds.delete("games",stale);
@@ -142,7 +143,7 @@ function refreshPresentation() {
       if (updated && updated.parentId===item.parentId) {
         ether.kinds.upsert("games",[{...item,summary:updated.summary,year:updated.year,art:updated.art,fields:updated.fields}]);
       }
-    } else if (system) {
+    } else if (system && item.hints?.source!=="indexed") {
       const updated=metadata(item.title,system);
       const oldArt:Art[]=(item.art||[]).flatMap((art:Art)=>
         art.role==="poster" && art.url.startsWith("https://media.rawg.io/")
@@ -177,6 +178,7 @@ export function handle(req:any) {
       {kind:"widget",widget:"ether.actionButton",props:{label:"$t:add_handheld",action:"add-homebrew"}},
       {kind:"widget",widget:"ether.actionButton",props:{label:"$t:add_nes",action:"add-nesdev"}},
       {kind:"widget",widget:"ether.actionButton",props:{label:"$t:scan",action:"scan"}},
+      {kind:"widget",widget:"ether.actionButton",props:{label:"$t:discovery",action:"import-discovery"}},
     ],
   }});
   if (req.path==="/ether/action/add-homebrew") return reply({job:"/ether/job/homebrew"});
@@ -186,6 +188,11 @@ export function handle(req:any) {
       const collection=req.path.endsWith("nesdev")?"nesdev":"handheld";
       return reply(homebrewJob({continuation:body.continuation||{collection,index:0,added:0}}));
     } catch {return reply({failed:"Could not add the homebrew collection."});}
+  }
+  if (req.path==="/ether/action/import-discovery") return reply({job:"/ether/job/discovery"});
+  if (req.path==="/ether/job/discovery") {
+    try {return reply(discoveryJob(body));}
+    catch {return reply({failed:"Could not read Wikidata discovery. Check the network permission and retry."});}
   }
   if (req.path==="/ether/action/scan") return reply({job:scanJob});
   if (req.path==="/ether/action/scheduled-presentation-refresh") {

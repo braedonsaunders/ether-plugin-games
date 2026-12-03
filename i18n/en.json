@@ -1,7 +1,8 @@
 {
-  "summary": "Browse your ROM library and play in Vela.",
+  "summary": "Browse ROM folders and discover games for playback in Vela.",
   "library": "ROM library",
   "scan": "Scan ROM folders",
   "add_handheld": "Add handheld homebrew games",
-  "add_nes": "Add NESdev games"
+  "add_nes": "Add NESdev games",
+  "discovery": "Import discovery catalogue"
 }

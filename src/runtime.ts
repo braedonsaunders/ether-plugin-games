@@ -1,5 +1,6 @@
 import {controller, systems} from "./systems";
 import {isHomebrewROM} from "./homebrew";
+import {cachedSelection,resolveIndexed} from "./indexed";
 
 const version = "4.2.3";
 const digest = "07d451bc06fa3ad04ab30d9b94eb63ac34ad0babee52d60357b002bde8f3850b";
@@ -157,31 +158,51 @@ function biosPath(root:string, relative:string, name:string) {
   return "";
 }
 
+function launchProblem(code:string,message:string) {
+  return {status:409,body:{error:{code,message}}};
+}
+
 export function resolve(req:any) {
   if (!req.clientLaunch) return {status:200,body:{sources:[]}};
   const hints = req.item?.hints;
   const system = systems.find(entry => entry.id === hints?.system);
   const homebrew = hints?.source==="homebrew";
-  if (!system || (!homebrew && !hints.sha1)) return {status:409,body:{error:{code:"runtime_unavailable",message:"The game runtime could not be started."}}};
+  const indexed = hints?.source==="indexed";
+  const prefetch = req.intent==="prefetch";
+  if (!system || (!homebrew && !indexed && !hints.sha1)) return launchProblem("runtime_unavailable","The game runtime could not be started.");
   const bios = (hints.bios || []) as Array<{name:string;required:boolean;path:string}>;
-  if (bios.some(entry => entry.required && !entry.path)) return {status:409,body:{error:{code:"bios_missing",message:"Add the required system BIOS files to the game library and rescan."}}};
+  if (bios.some(entry => entry.required && !entry.path)) return launchProblem("bios_missing","Add the required system BIOS files to the game library and rescan.");
   const shared = kv(sharedKey);
   const core = kv("runtime/"+version+"/"+system.core);
   const romRef=homebrew ? ether.kv.get("homebrew/rom/"+req.item.id) : "";
-  if ((homebrew && !exists(romRef)) || !assetsReady(shared) || !assetsReady(core)) {
+  const runtimeReady=assetsReady(shared) && assetsReady(core);
+  const homebrewReady=!homebrew || exists(romRef);
+  if (!prefetch && (!runtimeReady || !homebrewReady)) {
     return {status:200,body:{pending:true,retryInMs:2000,job:"/ether/job/runtime"}};
+  }
+  let selection;
+  if (indexed) {
+    try {selection=prefetch ? cachedSelection(req.item.id) : resolveIndexed(req.item.id,req.item.title,system);}
+    catch {return launchProblem("source_unavailable","Could not search the configured sources.");}
+    if (!prefetch && !selection) return launchProblem("source_unavailable","No matching release was found on the configured sources.");
   }
   const controllerHints = controller(system);
   if (homebrew) controllerHints.players=hints.players===2?2:1;
-  const compatibilityKey = version+":"+system.core+":"+(homebrew ? romRef.slice(5) : hints.sha1);
-  const archive = hints.relative.toLowerCase().endsWith(".zip");
+  const compatibilityKey = version+":"+system.core+":"+
+    (indexed ? selection?.identity || "pending" : homebrew ? romRef?.slice(5) || "pending" : hints.sha1);
+  const relative = selection?.filename || hints.relative || req.item.title;
+  const archive = !indexed && relative.toLowerCase().endsWith(".zip");
   const arcade = system.id === "arcade" || system.id === "mame2003plus";
-  const ext = (archive && !arcade ? system.extensions[0] : hints.relative.split(".").pop()) || "bin";
-  const natural = hints.relative.split("/").pop().replace(/\.[^.]+$/,"");
+  const ext = (indexed && !selection ? system.extensions[0] : archive && !arcade ? system.extensions[0] : relative.split(".").pop()) || "bin";
+  const natural = relative.split("/").pop().replace(/\.[^.]+$/,"");
   const romLabel = natural.replace(/[^a-zA-Z0-9_.-]/g,"_").slice(0,120) || "game";
   const romName = romLabel+"."+ext.toLowerCase();
   const romPath = "rom/"+romName;
-  const rom = homebrew ? {ref:romRef,name:romName,mime:"application/octet-stream"} :
+  const mountable = runtimeReady && homebrewReady && (!indexed || !!selection);
+  const rom =
+    !mountable ? {playRequired:true} :
+    indexed ? {release:selection.release,name:romName,mime:"application/octet-stream"} :
+    homebrew ? {ref:romRef,name:romName,mime:"application/octet-stream"} :
     {path:hints.path,name:romName,mime:archive && arcade ? "application/zip" : "application/octet-stream",unzip:archive && !arcade,size:hints.size,mtime:hints.mtime};
   const resources = {...shared,...core,[romPath]:rom};
   const bioUrls = bios.map(entry => {
@@ -192,7 +213,9 @@ export function resolve(req:any) {
   const resume = {format:system.core,compatibilityKey,maxStateBytes:limits.state};
   const descriptor = {
     version:1,titleId:req.titleId,name:req.item.title,system:system.id,core:system.core,romUrl:uri(romPath),bios:bioUrls,
-    resume:{...resume,url:uri("resume")},
+    ...(!mountable && {prefetchOnly:true}),
+    ...(indexed && {releaseSource:true}),
+    ...(mountable && {resume:{...resume,url:uri("resume")}}),
     saves:{sramUrl:uri("sram"),statesUrl:uri("states"),stateUrlTemplate:uri("states/{slot}"),firstSlot:1,lastSlot:limits.slots,maxSramBytes:limits.sram,maxStateBytes:limits.state,compatibilityKey},
     controller:controllerHints,coreOptions:{},runtime:{version,threads:false,playerUrl:uri("player/"),dataUrl:uri("data/"),loaderUrl:uri("data/loader.js")},
   };
@@ -204,7 +227,7 @@ export function resolve(req:any) {
     {id:"save_state",label:"Save state",successLabel:"State saved",parameter},
     {id:"load_state",label:"Load state",successLabel:"State loaded",parameter},
   ];
-  return {status:200,body:{launch:{descriptor,companion,menuActions,resume,script:"assets/player.mjs",modules:{"controller.mjs":"assets/controller.mjs","touch-layout.mjs":"assets/touch-layout.mjs","quick-resume.mjs":"assets/quick-resume.mjs"},padDir:"assets/pad",controller:controllerHints,resources,storage:[
+  return {status:200,body:{launch:{descriptor,companion,menuActions,prefetchOnly:prefetch&&!mountable,resume:mountable?resume:undefined,script:"assets/player.mjs",modules:{"controller.mjs":"assets/controller.mjs","touch-layout.mjs":"assets/touch-layout.mjs","quick-resume.mjs":"assets/quick-resume.mjs"},padDir:"assets/pad",controller:controllerHints,resources,storage:[
     {path:"sram",slots:0,maxBytes:limits.sram},
     {path:"states",slots:limits.slots,maxBytes:limits.state,compatibility:compatibilityKey},
   ]}}};

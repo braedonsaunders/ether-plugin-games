@@ -2,14 +2,15 @@
   "id": "org.ether.games",
   "name": "Games",
   "version": "1.1.0",
-  "description": "Browse ROM folders and play on Vela with saves shared across devices.",
+  "description": "Browse ROM folders and discover titles for playback through configured sources in Vela.",
   "ether": {
     "protocol": 1,
     "kind": "content",
     "capabilities": [
       "catalog_provider",
       "ui",
-      "screens"
+      "screens",
+      "kind_resolver"
     ],
     "author": {
       "name": "Ether"
@@ -34,14 +35,16 @@
         "api.rawg.io",
         "images.igdb.com",
         "media.rawg.io",
-        "hh3.gbdev.io"
+        "hh3.gbdev.io",
+        "query.wikidata.org"
       ],
       "secrets": [
         "igdbClientId",
         "igdbClientSecret",
         "igdbAccessToken",
         "rawgKey"
-      ]
+      ],
+      "sources": "acquire"
     },
     "settings": {
       "$ref": "settings.schema.json"

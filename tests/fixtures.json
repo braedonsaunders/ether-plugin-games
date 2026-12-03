@@ -71,6 +71,44 @@
       "wantFields": {
         "job": "/ether/job/nesdev"
       }
+    },
+    {
+      "name": "system screen requests an Ether-projected platform card",
+      "method": "POST",
+      "path": "/ether/v1/screens/games/sources/system",
+      "body": {
+        "args": {
+          "id": "snes"
+        }
+      },
+      "wantStatus": 200,
+      "wantFields": {
+        "value": {
+          "card": {
+            "$item": {
+              "kind": "games",
+              "id": "platform-snes"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "system screen rejects a nonexistent platform",
+      "method": "POST",
+      "path": "/ether/v1/screens/games/sources/system-games",
+      "body": {
+        "args": {
+          "id": "unknown"
+        }
+      },
+      "wantStatus": 200,
+      "wantFields": {
+        "value": {
+          "items": [],
+          "next": ""
+        }
+      }
     }
   ]
 }

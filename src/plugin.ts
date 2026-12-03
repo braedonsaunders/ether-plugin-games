@@ -1,3 +1,4 @@
+import {screenSource} from "./screens";
 import {detect, systems} from "./systems";
 import {metadata, metadataVersion} from "./metadata";
 import {landscapeArt, platformItem, type Art} from "./presentation";
@@ -204,6 +205,8 @@ export function handle(req:any) {
   }
   if (req.path==="/ether/job/runtime") return runtimeJob(body);
   if (req.path===browsePath+"resolve") return resolve(body);
+  const screen=screenSource(req.path,body);
+  if (screen) return screen;
   return {status:404,body:{error:{code:"not_found",message:"Route not found."}}};
 }
 (globalThis as any).handle=handle;

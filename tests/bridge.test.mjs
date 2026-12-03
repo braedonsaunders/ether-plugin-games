@@ -5,7 +5,7 @@ const nonce = 'a'.repeat(32);
 const parentOrigin = 'https://client.example';
 const protocol = 'ether.clientLaunch';
 
-async function player(t, framed, handleFetch, resume, prefetchOnly, loadROM = false) {
+async function player(t, framed, handleFetch, resume, prefetchOnly, loadROM = false, webKitGambatte = false) {
   const outbound = [];
   const inputs = [];
   const requests = [];
@@ -13,10 +13,14 @@ async function player(t, framed, handleFetch, resume, prefetchOnly, loadROM = fa
   const intervals = new Map();
   const surface = {id: "player", style: {}};
   const restored = [];
+  const mounted = [];
+  let frameCount = 4;
+  let canAdvance = false;
   let state = new Uint8Array([1]);
   const manager = {
     getSaveFile: () => Uint8Array.of(1),
     getState: () => state,
+    getFrameNum: () => canAdvance ? (frameCount += 2) : frameCount,
     loadState(bytes) { restored.push({ bytes, visibility: surface.style.visibility }); },
     simulateInput: (...input) => inputs.push(input),
   };
@@ -26,6 +30,10 @@ async function player(t, framed, handleFetch, resume, prefetchOnly, loadROM = fa
   };
   const emulator = {
     gameManager: manager,
+    isSafari: webKitGambatte,
+    Module: {AL:{currentCtx:{sources:[{gain:{context:{
+      state:'suspended', resume: async () => { canAdvance = true; },
+    }}}]}}},
     virtualGamepad: {children: [{children: [shoulder]}]},
     startGameError() {},
     downloadFile() { throw new Error("Expected the scoped ROM reader"); },
@@ -47,6 +55,7 @@ async function player(t, framed, handleFetch, resume, prefetchOnly, loadROM = fa
   };
   const launch = {
     titleId: 'fixture', name: 'Fixture', system: 'n64', bios: [],
+    core: webKitGambatte ? 'gambatte' : 'mupen64plus_next',
     romUrl: 'https://ether.example/launch/rom/fixture.bin',
     runtime: { playerUrl: 'https://ether.example/launch/player/', loaderUrl: 'https://ether.example/loader.js' },
     saves: {
@@ -79,9 +88,14 @@ async function player(t, framed, handleFetch, resume, prefetchOnly, loadROM = fa
     emulator.startGame();
   } };
   const document = {
-    documentElement: { style: {}, getBoundingClientRect() {} }, body: { style: {}, append() {} },
+    documentElement: { style: {}, getBoundingClientRect() {} }, body: { style: {}, append(node) { mounted.push(node); } },
     getElementById: id => id === 'player' ? surface : null,
-    createElement: name => ({ name, style: {}, append() {}, addEventListener() {}, getBoundingClientRect: () => ({width: 0, height: 0}) }),
+    createElement: name => {
+      const events = new Map();
+      return {name, style:{}, events, append() {}, remove() {}, setAttribute() {},
+        addEventListener: (type, callback) => events.set(type, callback),
+        getBoundingClientRect: () => ({width:0,height:0})};
+    },
     head: { append: element => {
       if (element.name === 'style') styles.push(element.textContent);
       if (element.name === 'script') {
@@ -110,7 +124,7 @@ async function player(t, framed, handleFetch, resume, prefetchOnly, loadROM = fa
     listeners.get('message')({source, origin, data: JSON.stringify({protocol, version: 1, nonce, ...data})});
   };
   const settle = () => new Promise(resolve => setImmediate(() => setImmediate(resolve)));
-  return { outbound, inputs, requests, launch, send, settle, shoulder, styles, surface, restored, intervals,
+  return { outbound, inputs, requests, launch, send, settle, shoulder, styles, surface, restored, intervals, mounted,
     startCount: () => starts, keyEvent: (type, event) => listeners.get(type)(event),
     setState: bytes => { state = bytes; } };
 }
@@ -362,4 +376,22 @@ test('a raced 409 from a folder ROM reaches the host as the init error', async t
   assert.equal(outbound.at(-1).nonce, nonce);
   assert.equal(outbound.at(-1).payload.code, 'play_required');
   assert(!outbound.some(event => event.type === 'ready'));
+});
+
+test('a stalled WebKit launch waits for trusted activation before arming saves', async t => {
+  t.mock.method(globalThis, 'setTimeout', callback => setImmediate(callback));
+  const { outbound, send, settle, mounted, intervals } = await player(t, true, undefined, undefined, false, false, true);
+  send({type:'init', id:'open',payload:{muted:true}});
+  for (let i=0; i<6 && outbound.at(-1).type!=='startRequired'; i++) await settle();
+  assert.equal(outbound.at(-1).type,'startRequired');
+  assert(intervals.size===0);
+  const activate = mounted.find(node => node.textContent==='Continue');
+  assert(activate);
+  activate.events.get('click')({isTrusted:false});
+  await settle();
+  assert.equal(outbound.at(-1).type,'startRequired');
+  activate.events.get('click')({isTrusted:true});
+  for (let i=0; i<6 && outbound.at(-1).type!=='ready'; i++) await settle();
+  assert.equal(outbound.at(-1).type,'ready');
+  assert(intervals.has(15_000));
 });

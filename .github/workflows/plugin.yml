@@ -16,8 +16,8 @@ jobs:
     permissions:
       contents: write
     env:
-      # Ether release whose `ether plugin` kit checks and packs this plugin.
-      ETHER_REF: ${{ vars.ETHER_REF || 'v0.3.31' }}
+      # Ether ref whose `ether plugin` kit checks and packs this plugin.
+      ETHER_REF: ${{ vars.ETHER_REF || 'integration/0330' }}
     steps:
       - uses: actions/checkout@v4
       - name: Fetch Ether
@@ -45,7 +45,6 @@ jobs:
       - name: Conformance check
         run: ether plugin check "$RUNNER_TEMP/plugin"
       - name: Recorded fixtures
-        if: hashFiles('tests/fixtures.json') != ''
         run: ether plugin test "$RUNNER_TEMP/plugin"
       - name: Pack
         id: pack

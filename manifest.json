@@ -1,7 +1,7 @@
 {
   "id": "org.ether.games",
   "name": "Games",
-  "version": "1.0.5",
+  "version": "1.1.0",
   "description": "Browse ROM folders and play on Vela with saves shared across devices.",
   "ether": {
     "protocol": 1,
@@ -14,6 +14,7 @@
       "name": "Ether"
     },
     "license": "MIT",
+    "repo": "https://github.com/braedonsaunders/ether-plugin-games",
     "runtime": {
       "kind": "hosted",
       "entry": "src/plugin.ts",

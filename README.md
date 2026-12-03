@@ -14,7 +14,9 @@ same-screen two-player play.
 
 ## Setup
 
-Requires Ether **0.3.31** and a Vela client with the Games play contract.
+Requires Ether **0.3.30** or later and a Vela client with Games support.
+Use the Ether console to configure the library, then open **Games** in Vela
+to launch a title.
 
 1. Install the package and grant read access to each ROM folder under Plugins.
 2. Arrange ambiguous formats by platform, for example
@@ -35,13 +37,19 @@ release for the chosen core. Subsequent launches reuse the cached files.
 In a browser, choose **Start Game** inside the player to begin emulation.
 
 Plex, Jellyfin, and Emby publish the library with browse-only photo
-presentations. Vela uses the game and system roles. Phone controllers
-use the pad bundle in `assets/pad`, over the direct native TV connection
-or Ether's scoped relay. The pad needs no Ether account.
+presentations. Vela uses the game and system roles. To use a phone as a controller, open the controller pairing screen in
+Vela and scan the QR code with the phone's camera. The phone connects
+directly to a supported TV client or through Ether's scoped relay.
+The player on the phone needs no Ether account.
+
+## Licences
+
+Ether Games is MIT-licensed. Each homebrew title keeps its own licence,
+which is recorded in the library metadata.
 
 The gameplay flow is inspired by [JellyEmu](https://github.com/Jellyfin-PG/JellyEmu).
-[EmulatorJS](https://github.com/EmulatorJS/EmulatorJS/tree/v4.2.3) and its
-cores are separately downloaded at first play. The upstream and per-core
-licenses accompany the cached runtime files.
+[EmulatorJS](https://github.com/EmulatorJS/EmulatorJS/tree/v4.2.3) is licensed
+under GPL-3.0. Ether fetches EmulatorJS and the selected core on first play.
+The upstream and per-core licences accompany the cached runtime files.
 
 RomM, Playnite, VR, internet NetPlay and threaded cores are outside v1.

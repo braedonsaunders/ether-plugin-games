@@ -272,6 +272,7 @@ function startBridge() {
           };
           const start = emulator.startGame.bind(emulator);
           emulator.startGame = () => {
+            send('startupProgress', undefined, { phase: 'starting' });
             if (sram) {
               const file = emulator.fileName.split('/').pop().replace(/\.[^.]+$/, '');
               const extension = emulator.saveFileExt || 'srm';
@@ -282,7 +283,6 @@ function startBridge() {
           emulator.downloadGameCore = () => installCore(launch, emulator).catch(reject);
           const startButton = document.querySelector('.ejs_start_button');
           if (!startButton) { reject(new Error('EmulatorJS did not create its start control')); return; }
-          send('startupProgress', undefined, { phase: 'starting' });
           startButton.click();
         },
         EJS_onGameStart() {

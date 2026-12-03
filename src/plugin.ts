@@ -9,8 +9,8 @@ const browsePath = "/ether/v1/kinds/games/";
 const scanJob = "/ether/job/scan";
 const group = (system:string) => "platform-"+system;
 const presentationRefresh = "/ether/job/presentation-refresh";
-const presentationCursorKey = "presentation/fixture-artwork/cursor";
-const presentationDoneKey = "presentation/fixture-artwork/done";
+const presentationCursorKey = "presentation/fixture-backdrop/cursor";
+const presentationDoneKey = "presentation/fixture-backdrop/done";
 
 type Folder = {root:string; path:string; cursor?:string; pending?:Entry[]};
 type Entry = {path:string; name:string; dir:boolean; size:number; mtime:number};

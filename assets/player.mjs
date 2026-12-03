@@ -1,5 +1,6 @@
 import { attachControllers } from './controller.mjs';
 import { touchControlLayout } from './touch-layout.mjs';
+import { QuickResume, checkpointThumbnail } from './quick-resume.mjs';
 
 // Ether serves this module inside the scoped Games player document.
 const protocol = 'ether.clientLaunch';
@@ -184,6 +185,9 @@ function startBridge() {
   let ready = false;
   let paused = false;
   let timer;
+  let checkpointTimer;
+  let expiryTimer;
+  let quickResume;
   let keyboardHelp;
   let layoutObserver;
   const layout = touchControlLayout(() => emulator, () => keyboardHelp);
@@ -200,7 +204,7 @@ function startBridge() {
     emit: (type, payload) => send(type, undefined, payload),
   });
   let confirmation;
-  const operationKey = (type, payload) => JSON.stringify([type, payload?.actionId, payload?.value, payload?.background === true]);
+  const operationKey = (type, payload) => JSON.stringify([type, payload?.actionId, payload?.value, payload?.background === true, payload?.reason, payload?.close]);
   const fail = (id, error, request) => {
     const conflict = error instanceof SaveConflict;
     if (conflict && request) {
@@ -214,7 +218,7 @@ function startBridge() {
     });
   };
 
-  function boot(sram, muted) {
+  function boot(sram, muted, resumeState) {
     return new Promise((resolve, reject) => {
       const fetchAsset = window.fetch.bind(window);
       window.fetch = (url, init) => {
@@ -234,6 +238,7 @@ function startBridge() {
       const display = document.getElementById('player') ?? document.getElementById('game');
       if (!display) { reject(new Error('Game surface is missing')); return; }
       Object.assign(display.style, { width: '100%', height: '100%' });
+      if (resumeState) display.style.visibility = 'hidden';
       if (!native || window.matchMedia?.('(pointer: fine)').matches) {
         keyboardHelp = showKeyboardHelp();
         keyboardHelp.addEventListener('toggle', layout.schedule);
@@ -258,7 +263,7 @@ function startBridge() {
         EJS_hideSettings: true,
         EJS_noAutoFocus: true,
         EJS_threads: false,
-        EJS_volume: muted ? 0 : 0.5,
+        EJS_volume: muted || resumeState ? 0 : 0.5,
         EJS_Buttons: Object.fromEntries(['playPause', 'restart', 'mute', 'settings', 'fullscreen', 'saveState', 'loadState',
           'saveSavFiles', 'loadSavFiles', 'screenRecord', 'screenshot', 'exitEmulation', 'netplay', 'cacheManager'].map(key => [key, false])),
         EJS_ready() {
@@ -301,9 +306,29 @@ function startBridge() {
             emulator.gameManager.writeFile(emulator.gameManager.getSaveFilePath(), sram);
             emulator.gameManager.loadSaveFiles();
           }
-          if (muted) emulator.setVolume(0);
-          display.focus?.({ preventScroll: true });
-          resolve(emulator);
+          const reveal = () => {
+            display.style.visibility = '';
+            if (muted || resumeState) emulator.setVolume(muted ? 0 : 0.5);
+            display.focus?.({ preventScroll: true });
+            resolve(emulator);
+          };
+          if (!resumeState) { reveal(); return; }
+          try {
+            emulator.gameManager.loadState(resumeState);
+          } catch {
+            quickResume.incompatible();
+          }
+          // The start callback runs before the first presented frame. Give
+          // the core a frame to draw restored pixels while still concealed.
+          let revealed = false;
+          const showOnce = () => {
+            if (revealed) return;
+            revealed = true;
+            clearTimeout(maxWait);
+            reveal();
+          };
+          const maxWait = setTimeout(showOnce, 250);
+          window.requestAnimationFrame(() => window.requestAnimationFrame(showOnce));
         },
       });
       const script = document.createElement('script');
@@ -321,13 +346,54 @@ function startBridge() {
     if (sram?.length) return saves.write('sram', launch.saves.sramUrl, sram, { overwrite });
   };
 
+  const captureCheckpoint = () => checkpointThumbnail(emulator);
+  const checkpoint = () => quickResume?.checkpoint(emulator.gameManager, captureCheckpoint);
+  const checkpointOnExit = () => quickResume.checkpointOnExit(emulator.gameManager, captureCheckpoint);
+  const backgroundCheckpoint = () => { if (ready) checkpoint()?.catch(() => {}); };
+
+  function scheduleExpiry() {
+    clearTimeout(expiryTimer);
+    const expires = Date.parse(launch.expiresAt);
+    if (launch.resume && Number.isFinite(expires)) {
+      expiryTimer = setTimeout(backgroundCheckpoint, Math.max(0, expires - Date.now() - 20_000));
+    }
+  }
+
+  function pausePlayer(background) {
+    physical({ type: 'reset' });
+    if (background) controllers.close();
+    emulator.pause();
+    paused = true;
+  }
+
+  function closePlayer(id) {
+    ready = false;
+    clearInterval(timer);
+    clearInterval(checkpointTimer);
+    clearTimeout(expiryTimer);
+    layoutObserver?.disconnect();
+    layout.update([]);
+    controllers.close();
+    send('ack', id);
+    send('quit');
+  }
+
   async function run(command) {
     const { type, id, payload } = command;
     if (type === 'init') {
       layout.update(payload?.reserved);
       send('startupProgress', undefined, { phase: 'loading' });
       send('controls', undefined, { keyboard: keyboard.map(({code,key,label}) => ({code,key,label})) });
-      emulator = await boot(await saves.read('sram', launch.saves.sramUrl), payload?.muted === true);
+      quickResume = new QuickResume({
+        getConfig: () => launch.resume,
+        fetch: (url, options) => fetch(url, options),
+        notice: (code, message) => send('notice', undefined, { code, message }),
+        deviceName: payload?.deviceName,
+      });
+      const [sram, resumeState] = await Promise.all([
+        saves.read('sram', launch.saves.sramUrl), quickResume.restore(payload?.resumeMode),
+      ]);
+      emulator = await boot(sram, payload?.muted === true, resumeState);
       ready = true;
       layout.schedule();
       if (emulator.virtualGamepad && typeof MutationObserver === 'function') {
@@ -337,6 +403,10 @@ function startBridge() {
       timer = setInterval(() => {
         queue = queue.then(() => ready && flush(false)).catch(error => fail(undefined, error));
       }, 15_000);
+      if (launch.resume) {
+        checkpointTimer = setInterval(backgroundCheckpoint, 45_000);
+        scheduleExpiry();
+      }
       send('ack', id);
       send('ready');
       return;
@@ -348,12 +418,22 @@ function startBridge() {
     if (overwrite) confirmation = undefined;
     switch (type) {
       case 'pause':
-        physical({ type: 'reset' });
-        if (payload?.background === true) controllers.close();
-        emulator.pause();
-        paused = true;
+        pausePlayer(payload?.background === true);
+        if (payload?.background === true) backgroundCheckpoint();
         await flush(overwrite);
         break;
+      case 'suspend': {
+        const reason = payload?.reason;
+        if (!suspendReasons.has(reason) || typeof payload.close !== 'boolean') throw new Error('Invalid suspend command');
+        if (reason === 'pagehide') {
+          await quickResume.pagehide();
+        } else {
+          pausePlayer(true);
+          await Promise.all([flush(overwrite), checkpointOnExit()]);
+        }
+        if (payload.close) { closePlayer(id); return; }
+        break;
+      }
       case 'resume':
         emulator.play();
         paused = false;
@@ -380,18 +460,12 @@ function startBridge() {
         }
         launch = payload;
         controllers.renew();
+        scheduleExpiry();
         break;
       case 'quit':
-        emulator.pause();
-        await flush(overwrite);
-        ready = false;
-        clearInterval(timer);
-        layoutObserver?.disconnect();
-        layout.update([]);
-        physical({ type: 'reset' });
-        controllers.close();
-        send('ack', id);
-        send('quit');
+        pausePlayer(true);
+        await Promise.all([flush(overwrite), checkpointOnExit()]);
+        closePlayer(id);
         return;
       case 'reserveController':
       case 'revokeController':
@@ -403,7 +477,8 @@ function startBridge() {
     send('ack', id);
   }
 
-  const commands = new Set(['init', 'pause', 'resume', 'invoke', 'renew', 'quit', 'reserveController', 'revokeController']);
+  const suspendReasons = new Set(['quit', 'back', 'background', 'hidden', 'pagehide']);
+  const commands = new Set(['init', 'pause', 'suspend', 'resume', 'invoke', 'renew', 'quit', 'reserveController', 'revokeController']);
   const physicalButtons = [0,8,1,9,10,11,12,13,2,3,14,15,4,5,6,7];
   function keyboardInput(code, down) {
     const binding = keyboardByCode.get(code);
@@ -480,6 +555,9 @@ function startBridge() {
   window.addEventListener('keyup', onKey, true);
   window.addEventListener('blur', releaseKeyboard);
   window.addEventListener('resize', layout.schedule);
+  document.addEventListener?.('visibilitychange', () => { if (document.hidden) backgroundCheckpoint(); });
+  window.addEventListener('pagehide', () => { if (ready) void quickResume.pagehide(); });
+
   const hello = setInterval(() => send('hello'), 350);
   send('hello');
 }

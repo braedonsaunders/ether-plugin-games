@@ -5,16 +5,19 @@ const nonce = 'a'.repeat(32);
 const parentOrigin = 'https://client.example';
 const protocol = 'ether.clientLaunch';
 
-async function player(t, framed, handleFetch) {
+async function player(t, framed, handleFetch, resume) {
   const outbound = [];
   const inputs = [];
   const requests = [];
   const listeners = new Map();
+  const intervals = new Map();
+  const surface = {id: "player", style: {}};
+  const restored = [];
   let state = new Uint8Array([1]);
   const manager = {
     getSaveFile: () => Uint8Array.of(1),
     getState: () => state,
-    loadState() {},
+    loadState(bytes) { restored.push({ bytes, visibility: surface.style.visibility }); },
     simulateInput: (...input) => inputs.push(input),
   };
   const shoulder = {
@@ -50,6 +53,7 @@ async function player(t, framed, handleFetch) {
       compatibilityKey: 'fixture', firstSlot: 1, lastSlot: 2,
     },
     controller: { players: 4, buttons: ['A'] },
+    resume,
   };
   const window = {
     ETHER_LAUNCH: launch, ETHER_PARENT_ORIGIN: parentOrigin,
@@ -67,7 +71,7 @@ async function player(t, framed, handleFetch) {
   const startButton = { click: () => { starts++; emulator.startGame(); } };
   const document = {
     documentElement: { style: {}, getBoundingClientRect() {} }, body: { style: {}, append() {} },
-    getElementById: id => id === 'player' ? { id, style: {} } : null,
+    getElementById: id => id === 'player' ? surface : null,
     createElement: name => ({ name, style: {}, append() {}, addEventListener() {}, getBoundingClientRect: () => ({width: 0, height: 0}) }),
     head: { append: element => {
       if (element.name === 'style') styles.push(element.textContent);
@@ -82,7 +86,8 @@ async function player(t, framed, handleFetch) {
   for (const [key, value] of Object.entries({
     window, parent, document, fetch,
     navigator: { getGamepads() { throw new DOMException('Denied by embedder', 'SecurityError'); } },
-    setInterval: () => 1, clearInterval() {},
+    setInterval: (callback, delay) => { intervals.set(delay, callback); return delay; },
+    clearInterval: delay => { intervals.delete(delay); },
   })) {
     const previous = Object.getOwnPropertyDescriptor(globalThis, key);
     Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
@@ -96,7 +101,7 @@ async function player(t, framed, handleFetch) {
     listeners.get('message')({source, origin, data: JSON.stringify({protocol, version: 1, nonce, ...data})});
   };
   const settle = () => new Promise(resolve => setImmediate(() => setImmediate(resolve)));
-  return { outbound, inputs, requests, launch, send, settle, shoulder, styles,
+  return { outbound, inputs, requests, launch, send, settle, shoulder, styles, surface, restored, intervals,
     startCount: () => starts, keyEvent: (type, event) => listeners.get(type)(event),
     setState: bytes => { state = bytes; } };
 }
@@ -266,4 +271,39 @@ test('a stalled relay reservation releases the command queue before the host tim
   assert.deepEqual(outbound.slice(-4).map(event => [event.type, event.id]), [
     ['error', 'reserve'], ['ack', 'save'], ['ack', 'quit'], ['quit', undefined],
   ]);
+});
+
+test('the bridge restores before revealing the canvas and checkpoints periodic, background and quit state', async t => {
+  const resume = {
+    url: 'https://ether.example/resume', format: 'core', compatibilityKey: 'fixture', maxStateBytes: 32,
+  };
+  const loaded = Uint8Array.of(37);
+  const { outbound, requests, send, settle, surface, restored, intervals, setState } = await player(t, true, (url, options) => {
+    if (url === resume.url) return Response.json(resume, {headers: {ETag: '"old"'}});
+    if (url === resume.url + '/state') return new Response(loaded, {headers: {'Content-Length': 1}});
+    return new Response(null, options.method
+      ? {status: 204, headers: {ETag: '"new"'}}
+      : {status: 404});
+  }, resume);
+  send({type: 'init', id: 'init', payload: {muted: true}});
+  for (let i = 0; i < 6 && outbound.at(-1).type !== 'ready'; i++) await settle();
+  assert.equal(outbound.at(-1).type, 'ready');
+  assert.deepEqual(restored, [{bytes: loaded, visibility: 'hidden'}]);
+  assert.equal(surface.style.visibility, '');
+  const periodic = [...intervals].find(([delay]) => delay > 15_000 && delay <= 60_000);
+  assert(periodic);
+  periodic[1]();
+  await settle();
+  assert(requests.some(([url, options]) => url.endsWith('/commit') && options.method === 'POST'));
+  setState(Uint8Array.of(8));
+  send({type: 'suspend', id: 'background', payload: {reason:'background', close:false}});
+  await settle();
+  assert.deepEqual(outbound.at(-1), {protocol, version: 1, nonce, type:'ack', id:'background'});
+  send({type: 'resume', id: 'resume'});
+  setState(Uint8Array.of(9));
+  send({type: 'suspend', id: 'back', payload: {reason:'back', close:true}});
+  await settle();
+  assert.deepEqual(outbound.slice(-2).map(event => [event.type, event.id]), [['ack','back'], ['quit', undefined]]);
+  assert.equal(requests.filter(([url]) => url.endsWith('/commit')).length, 3);
+  assert.equal(requests.filter(([url]) => url.includes('/states/')).length, 0);
 });

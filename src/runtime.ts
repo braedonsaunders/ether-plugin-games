@@ -189,8 +189,10 @@ export function resolve(req:any) {
     if (entry.path) resources[route]={path:entry.path,name:entry.name,mime:entry.name.endsWith(".zip") ? "application/zip" : "application/octet-stream"};
     return {name:entry.name,required:entry.required,url:entry.path ? uri(route) : null};
   });
+  const resume = {format:system.core,compatibilityKey,maxStateBytes:limits.state};
   const descriptor = {
     version:1,titleId:req.titleId,name:req.item.title,system:system.id,core:system.core,romUrl:uri(romPath),bios:bioUrls,
+    resume:{...resume,url:uri("resume")},
     saves:{sramUrl:uri("sram"),statesUrl:uri("states"),stateUrlTemplate:uri("states/{slot}"),firstSlot:1,lastSlot:limits.slots,maxSramBytes:limits.sram,maxStateBytes:limits.state,compatibilityKey},
     controller:controllerHints,coreOptions:{},runtime:{version,threads:false,playerUrl:uri("player/"),dataUrl:uri("data/"),loaderUrl:uri("data/loader.js")},
   };
@@ -202,7 +204,7 @@ export function resolve(req:any) {
     {id:"save_state",label:"Save state",successLabel:"State saved",parameter},
     {id:"load_state",label:"Load state",successLabel:"State loaded",parameter},
   ];
-  return {status:200,body:{launch:{descriptor,companion,menuActions,script:"assets/player.mjs",modules:{"controller.mjs":"assets/controller.mjs","touch-layout.mjs":"assets/touch-layout.mjs"},padDir:"assets/pad",controller:controllerHints,resources,storage:[
+  return {status:200,body:{launch:{descriptor,companion,menuActions,resume,script:"assets/player.mjs",modules:{"controller.mjs":"assets/controller.mjs","touch-layout.mjs":"assets/touch-layout.mjs","quick-resume.mjs":"assets/quick-resume.mjs"},padDir:"assets/pad",controller:controllerHints,resources,storage:[
     {path:"sram",slots:0,maxBytes:limits.sram},
     {path:"states",slots:limits.slots,maxBytes:limits.state,compatibility:compatibilityKey},
   ]}}};

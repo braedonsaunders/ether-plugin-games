@@ -333,7 +333,7 @@ function startBridge() {
             return { '!!notCompressedData': data };
           };
           const download = emulator.downloadFile?.bind(emulator);
-          if (download && launch.releaseSource) emulator.downloadFile = async (url, progress, absolute, options) => {
+          if (download) emulator.downloadFile = async (url, progress, absolute, options) => {
             if (url !== launch.romUrl) return download(url, progress, absolute, options);
             try {
               return await readScopedContent(fetchAsset, url, options.method, options.responseType);

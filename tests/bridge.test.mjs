@@ -5,7 +5,7 @@ const nonce = 'a'.repeat(32);
 const parentOrigin = 'https://client.example';
 const protocol = 'ether.clientLaunch';
 
-async function player(t, framed, handleFetch, resume, prefetchOnly) {
+async function player(t, framed, handleFetch, resume, prefetchOnly, loadROM = false) {
   const outbound = [];
   const inputs = [];
   const requests = [];
@@ -28,6 +28,7 @@ async function player(t, framed, handleFetch, resume, prefetchOnly) {
     gameManager: manager,
     virtualGamepad: {children: [{children: [shoulder]}]},
     startGameError() {},
+    downloadFile() { throw new Error("Expected the scoped ROM reader"); },
     startGame: () => window.EJS_onGameStart(),
     pause() {},
     play() {},
@@ -46,6 +47,7 @@ async function player(t, framed, handleFetch, resume, prefetchOnly) {
   };
   const launch = {
     titleId: 'fixture', name: 'Fixture', system: 'n64', bios: [],
+    romUrl: 'https://ether.example/launch/rom/fixture.bin',
     runtime: { playerUrl: 'https://ether.example/launch/player/', loaderUrl: 'https://ether.example/loader.js' },
     saves: {
       sramUrl: 'https://ether.example/sram',
@@ -68,7 +70,14 @@ async function player(t, framed, handleFetch, resume, prefetchOnly) {
   const parent = framed ? { postMessage } : window;
   let starts = 0;
   const styles = [];
-  const startButton = { click: () => { starts++; emulator.startGame(); } };
+  const startButton = { click: async () => {
+    starts++;
+    if (loadROM) {
+      const result = await emulator.downloadFile(launch.romUrl, null, true, {method:'GET', responseType:'arraybuffer'});
+      if (result === -1) { emulator.startGameError(); return; }
+    }
+    emulator.startGame();
+  } };
   const document = {
     documentElement: { style: {}, getBoundingClientRect() {} }, body: { style: {}, append() {} },
     getElementById: id => id === 'player' ? surface : null,
@@ -337,4 +346,20 @@ test('a stalled runtime cannot report a healthy start', async () => {
   let frame = 0;
   await waitForGameFrames({getFrameNum: () => frame}, async () => { frame += 3; });
   assert.equal(frame, 6);
+});
+
+test('a raced 409 from a folder ROM reaches the host as the init error', async t => {
+  const { outbound, requests, send, settle } = await player(t, true, (url, {method}) => {
+    if (url.endsWith('/rom/fixture.bin') && method === 'GET') {
+      return Response.json({error: {code:'play_required'}}, {status:409});
+    }
+    return new Response(null, {status:404});
+  }, undefined, false, true);
+  send({type:'init', id:'open', payload:{muted:true}});
+  await settle();
+  assert(requests.some(([url]) => url.endsWith('/rom/fixture.bin')));
+  assert.equal(outbound.at(-1).id, 'open');
+  assert.equal(outbound.at(-1).nonce, nonce);
+  assert.equal(outbound.at(-1).payload.code, 'play_required');
+  assert(!outbound.some(event => event.type === 'ready'));
 });

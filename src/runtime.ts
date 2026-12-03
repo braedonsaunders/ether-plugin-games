@@ -214,7 +214,6 @@ export function resolve(req:any) {
   const descriptor = {
     version:1,titleId:req.titleId,name:req.item.title,system:system.id,core:system.core,romUrl:uri(romPath),bios:bioUrls,
     ...(!mountable && {prefetchOnly:true}),
-    ...(indexed && {releaseSource:true}),
     ...(mountable && {resume:{...resume,url:uri("resume")}}),
     saves:{sramUrl:uri("sram"),statesUrl:uri("states"),stateUrlTemplate:uri("states/{slot}"),firstSlot:1,lastSlot:limits.slots,maxSramBytes:limits.sram,maxStateBytes:limits.state,compatibilityKey},
     controller:controllerHints,coreOptions:{},runtime:{version,threads:false,playerUrl:uri("player/"),dataUrl:uri("data/"),loaderUrl:uri("data/loader.js")},

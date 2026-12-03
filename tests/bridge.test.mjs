@@ -17,8 +17,13 @@ async function player(t, framed, handleFetch) {
     loadState() {},
     simulateInput: (...input) => inputs.push(input),
   };
+  const shoulder = {
+    style: {},
+    getBoundingClientRect: () => ({left: 348, top: 12, width: 42, height: 42}),
+  };
   const emulator = {
     gameManager: manager,
+    virtualGamepad: {children: [{children: [shoulder]}]},
     startGameError() {},
     startGame: () => window.EJS_onGameStart(),
     pause() {},
@@ -49,7 +54,11 @@ async function player(t, framed, handleFetch) {
   const window = {
     ETHER_LAUNCH: launch, ETHER_PARENT_ORIGIN: parentOrigin,
     EJS_emulator: emulator, EJS_GameManager: class {}, EJS_COMPRESSION: class {},
-    postMessage, fetch,
+    postMessage, fetch, innerWidth: 400, innerHeight: 220,
+    requestAnimationFrame: callback => {
+      setImmediate(callback);
+      return 1;
+    },
     addEventListener: (name, listener) => listeners.set(name, listener),
   };
   const parent = framed ? { postMessage } : window;
@@ -57,9 +66,9 @@ async function player(t, framed, handleFetch) {
   const styles = [];
   const startButton = { click: () => { starts++; emulator.startGame(); } };
   const document = {
-    documentElement: { style: {} }, body: { style: {}, append() {} },
+    documentElement: { style: {}, getBoundingClientRect() {} }, body: { style: {}, append() {} },
     getElementById: id => id === 'player' ? { id, style: {} } : null,
-    createElement: name => ({ name, style: {}, append() {} }),
+    createElement: name => ({ name, style: {}, append() {}, addEventListener() {}, getBoundingClientRect: () => ({width: 0, height: 0}) }),
     head: { append: element => {
       if (element.name === 'style') styles.push(element.textContent);
       if (element.name === 'script') {
@@ -86,8 +95,8 @@ async function player(t, framed, handleFetch) {
   const send = (data, {source = parent, origin = parentOrigin} = {}) => {
     listeners.get('message')({source, origin, data: JSON.stringify({protocol, version: 1, nonce, ...data})});
   };
-  const settle = () => new Promise(resolve => setImmediate(resolve));
-  return { outbound, inputs, requests, launch, send, settle, styles,
+  const settle = () => new Promise(resolve => setImmediate(() => setImmediate(resolve)));
+  return { outbound, inputs, requests, launch, send, settle, shoulder, styles,
     startCount: () => starts, keyEvent: (type, event) => listeners.get(type)(event),
     setState: bytes => { state = bytes; } };
 }
@@ -120,6 +129,33 @@ test('framed launch validates its parent and starts without a second gesture', a
   keyEvent('keydown', {type: 'keydown', code: 'Escape', preventDefault() {}, stopImmediatePropagation() {}});
   assert.equal(outbound.at(-1).type, 'menu');
   assert.equal(outbound.at(-1).nonce, nonce);
+});
+
+test('layout is nonce-bound, id-less, silent and replaces the initial reservations', async t => {
+  const { outbound, send, settle, shoulder } = await player(t, true);
+  const reserved = [{x: 345, y: 0, width: 55, height: 63}];
+  send({type: 'init', id: 'init', payload: {muted: true, reserved}});
+  await settle();
+  const firstPlacement = shoulder.style.translate;
+  assert(firstPlacement);
+
+  const clear = {type: 'layout', payload: {reserved: []}};
+  const messageCount = outbound.length;
+  send({...clear, nonce: 'b'.repeat(32)});
+  send({...clear, id: 'unexpected'});
+  send(clear, {source: {}});
+  await settle();
+  assert.equal(shoulder.style.translate, firstPlacement);
+  send({type: 'layout', payload: {reserved: [{x: 0, y: 0, width: 80, height: 80}]}});
+  await settle();
+  assert.equal(shoulder.style.translate, undefined);
+  send({type: 'layout', payload: {reserved}});
+  await settle();
+  assert.equal(shoulder.style.translate, firstPlacement);
+  send(clear);
+  await settle();
+  assert.equal(shoulder.style.translate, undefined);
+  assert.equal(outbound.length, messageCount);
 });
 
 test('top-level launch exchanges postMessage commands, renews and closes inputs in the background', async t => {

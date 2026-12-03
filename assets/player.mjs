@@ -1,4 +1,5 @@
 import { attachControllers } from './controller.mjs';
+import { touchControlLayout } from './touch-layout.mjs';
 
 // Ether serves this module inside the scoped Games player document.
 const protocol = 'ether.clientLaunch';
@@ -171,6 +172,7 @@ function showKeyboardHelp() {
   }
   help.append(summary, list);
   document.body.append(help);
+  return help;
 }
 
 function startBridge() {
@@ -182,6 +184,9 @@ function startBridge() {
   let ready = false;
   let paused = false;
   let timer;
+  let keyboardHelp;
+  let layoutObserver;
+  const layout = touchControlLayout(() => emulator, () => keyboardHelp);
   const heldKeys = new Set();
   let queue = Promise.resolve();
   const saves = new SaveSync((url, init) => fetch(url, init));
@@ -229,7 +234,10 @@ function startBridge() {
       const display = document.getElementById('player') ?? document.getElementById('game');
       if (!display) { reject(new Error('Game surface is missing')); return; }
       Object.assign(display.style, { width: '100%', height: '100%' });
-      if (!native || window.matchMedia?.('(pointer: fine)').matches) showKeyboardHelp();
+      if (!native || window.matchMedia?.('(pointer: fine)').matches) {
+        keyboardHelp = showKeyboardHelp();
+        keyboardHelp.addEventListener('toggle', layout.schedule);
+      }
       // The pinned loader constructs its own Start control. Hide it before
       // loading the script, then invoke it after installing our core hooks.
       const stylesheet = document.createElement('style');
@@ -316,10 +324,16 @@ function startBridge() {
   async function run(command) {
     const { type, id, payload } = command;
     if (type === 'init') {
+      layout.update(payload?.reserved);
       send('startupProgress', undefined, { phase: 'loading' });
       send('controls', undefined, { keyboard: keyboard.map(({code,key,label}) => ({code,key,label})) });
       emulator = await boot(await saves.read('sram', launch.saves.sramUrl), payload?.muted === true);
       ready = true;
+      layout.schedule();
+      if (emulator.virtualGamepad && typeof MutationObserver === 'function') {
+        layoutObserver = new MutationObserver(layout.schedule);
+        layoutObserver.observe(emulator.virtualGamepad, { attributes: true, attributeFilter: ['style'] });
+      }
       timer = setInterval(() => {
         queue = queue.then(() => ready && flush(false)).catch(error => fail(undefined, error));
       }, 15_000);
@@ -372,6 +386,8 @@ function startBridge() {
         await flush(overwrite);
         ready = false;
         clearInterval(timer);
+        layoutObserver?.disconnect();
+        layout.update([]);
         physical({ type: 'reset' });
         controllers.close();
         send('ack', id);
@@ -424,6 +440,10 @@ function startBridge() {
     let message;
     try { message = JSON.parse(raw); } catch { return; }
     if (message?.protocol !== protocol || message.version !== 1) return;
+    if (nonce && message.nonce === nonce && message.type === 'layout' && message.id === undefined) {
+      if (Array.isArray(message.payload?.reserved)) layout.update(message.payload.reserved);
+      return;
+    }
     if (ready && nonce && message.nonce === nonce && message.type === 'controllerInput' && message.id === undefined) {
       if (message.payload?.slot === 1) physical(message.payload);
       else controllers.inject(message.payload);
@@ -459,6 +479,7 @@ function startBridge() {
   window.addEventListener('keydown', onKey, true);
   window.addEventListener('keyup', onKey, true);
   window.addEventListener('blur', releaseKeyboard);
+  window.addEventListener('resize', layout.schedule);
   const hello = setInterval(() => send('hello'), 350);
   send('hello');
 }

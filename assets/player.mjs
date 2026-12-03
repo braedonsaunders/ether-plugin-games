@@ -234,6 +234,7 @@ function startBridge() {
   let checkpointTimer;
   let expiryTimer;
   let quickResume;
+  let thumbnailInFlight;
   let keyboardHelp;
   let layoutObserver;
   const layout = touchControlLayout(() => emulator, () => keyboardHelp);
@@ -414,9 +415,15 @@ function startBridge() {
     if (sram?.length) return saves.write('sram', launch.saves.sramUrl, sram, { overwrite });
   };
 
-  const captureCheckpoint = () => checkpointThumbnail(emulator);
+  const captureCheckpoint = () => {
+    thumbnailInFlight ??= checkpointThumbnail(emulator).catch(() => null).finally(() => {
+      thumbnailInFlight = undefined;
+    });
+    return thumbnailInFlight;
+  };
   const checkpoint = () => quickResume?.checkpoint(emulator.gameManager, captureCheckpoint);
-  const checkpointOnExit = () => quickResume.checkpointOnExit(emulator.gameManager, captureCheckpoint);
+  const checkpointOnExit = thumbnail =>
+    quickResume.checkpointOnExit(emulator.gameManager, () => thumbnail ?? captureCheckpoint());
   const backgroundCheckpoint = () => { if (ready) checkpoint()?.catch(() => {}); };
 
   function scheduleExpiry() {
@@ -497,8 +504,10 @@ function startBridge() {
         if (reason === 'pagehide') {
           await quickResume.pagehide();
         } else {
+          // Ask the core for its last rendered frame while it is still running.
+          const thumbnail = launch.resume ? captureCheckpoint() : undefined;
           pausePlayer(true);
-          await Promise.all([flush(overwrite), checkpointOnExit()]);
+          await Promise.all([flush(overwrite), checkpointOnExit(thumbnail)]);
         }
         if (payload.close) { closePlayer(id); return; }
         break;
@@ -531,11 +540,13 @@ function startBridge() {
         controllers.renew();
         scheduleExpiry();
         break;
-      case 'quit':
+      case 'quit': {
+        const thumbnail = launch.resume ? captureCheckpoint() : undefined;
         pausePlayer(true);
-        await Promise.all([flush(overwrite), checkpointOnExit()]);
+        await Promise.all([flush(overwrite), checkpointOnExit(thumbnail)]);
         closePlayer(id);
         return;
+      }
       case 'reserveController':
       case 'revokeController':
         await controllers.command(type, payload);

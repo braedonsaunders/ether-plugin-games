@@ -1,5 +1,5 @@
 import { systems } from "./systems";
-import {landscapeArt, platformItem, type Art} from "./presentation";
+import {landscapeArt, platformImage, platformItem, type Art} from "./presentation";
 
 const origin = "https://hh3.gbdev.io";
 const licenseAllowlist = new Set([
@@ -31,6 +31,8 @@ const imageFile = /\.(png|jpe?g|gif|webp|bmp)$/i;
 // Verified against the author's GPL-licensed cover/cover.png. The Hub
 // lists it under screenshots, alongside the actual gameplay screenshots.
 const verifiedCovers:Record<string,string> = {"minicraft-gba":"cover.png"};
+// Some entries put the title screen first. Use the verified gameplay image.
+const gameplayScreenshots:Record<string,string> = {croom:"croom-play-1p.png"};
 const boxArtFile = /(?:^|[\/_ -])box[ _-]?(?:art|cover|front)(?:[ _.\/-]|$)/i;
 
 function assetLicense(value:unknown) {
@@ -88,9 +90,15 @@ export function manifestItem(row:any, expected:string) {
     ) : [];
     const explicitCover = [row.boxArt,row.cover].find(file=>typeof file==="string" && imageFile.test(file) && !!asset(row,file));
     const cover = explicitCover || images.find((file:string)=>file===verifiedCovers[row.slug] || boxArtFile.test(file));
-    const screenshot = images.find((file:string)=>file!==cover);
+    const gameplay = gameplayScreenshots[row.slug];
+    const screenshot = images.find((file:string)=>file!==cover && (!gameplay || file===gameplay));
     if (cover) art.push({role:"poster",url:asset(row,cover)});
     if (screenshot) art.push(...landscapeArt(asset(row,screenshot)));
+  }
+  // Nova's own assets are outside the asset allowlist. Use the original
+  // platform illustration for the card without claiming it as a game cover.
+  if (row.slug==="novathesquirrel" && art.length===0) {
+    art.push({role:"thumb",...platformImage(system)});
   }
   const description=typeof row.description==="string" ? row.description.trim().slice(0,2800) : "";
   const summary=description || summaries[row.slug] || "";

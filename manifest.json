@@ -97,14 +97,6 @@
                     "label": "Players"
                   },
                   {
-                    "field": "year",
-                    "label": "Year"
-                  },
-                  {
-                    "field": "genre",
-                    "label": "Genre"
-                  },
-                  {
                     "field": "developer",
                     "label": "Developer"
                   }

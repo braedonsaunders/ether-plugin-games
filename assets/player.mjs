@@ -174,6 +174,9 @@ function startBridge() {
       Object.defineProperty(window, 'localStorage', { value: undefined });
       Object.defineProperty(window, 'indexedDB', { value: undefined });
       Object.defineProperty(navigator, 'wakeLock', { value: undefined });
+      // The embedder owns physical controllers. The pinned loader probes the
+      // Gamepad API in its constructor, which throws in a policy-denied frame.
+      Object.defineProperty(navigator, 'getGamepads', { value: () => [] });
       Object.assign(document.documentElement.style, { width: '100%', height: '100%' });
       Object.assign(document.body.style, { width: '100%', height: '100%', margin: '0', overflow: 'hidden', backgroundColor: '#000' });
       const display = document.getElementById('player') ?? document.getElementById('game');
@@ -239,6 +242,7 @@ function startBridge() {
         },
         EJS_onGameStart() {
           const emulator = window.EJS_emulator;
+          emulator.gamepad?.terminate();
           if (sram) {
             // Some cores use a different SRAM filename than RetroArch's pre-start default.
             emulator.gameManager.writeFile(emulator.gameManager.getSaveFilePath(), sram);

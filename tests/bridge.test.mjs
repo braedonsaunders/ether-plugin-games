@@ -62,12 +62,17 @@ async function player(t, framed, handleFetch) {
     getElementById: id => id === 'player' ? { id, style: {} } : null,
     createElement: name => ({ name }),
     head: { append: element => {
-      if (element.name === 'script') queueMicrotask(() => window.EJS_ready());
+      if (element.name === 'script') {
+        // The pinned loader polls during construction, before its ready event.
+        assert.deepEqual(navigator.getGamepads(), []);
+        queueMicrotask(() => window.EJS_ready());
+      }
     } },
     querySelector: () => startButton,
   };
   for (const [key, value] of Object.entries({
-    window, parent, document, fetch, navigator: {},
+    window, parent, document, fetch,
+    navigator: { getGamepads() { throw new DOMException('Denied by embedder', 'SecurityError'); } },
     setInterval: () => 1, clearInterval() {},
   })) {
     const previous = Object.getOwnPropertyDescriptor(globalThis, key);

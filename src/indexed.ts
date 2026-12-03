@@ -8,7 +8,7 @@ type SourceCandidate = {
 
 export type Selection = {
   filename:string; identity:string;
-  release:{nzbRef?:string;torrentRef?:string;infoHash?:string;file:string;member?:string;fileCount?:number;maxBytes:number};
+  release:{nzbRef?:string;torrentRef?:string;infoHash?:string;file:string;member?:string;zipMemberExtension?:string;fileCount?:number;maxBytes:number};
 };
 
 const cartridgeLimit = 64 * 1024 * 1024;
@@ -87,6 +87,16 @@ export function selectFile(files:ListedFile[],title:string,system:System) {
   return matches.length===1 ? matches[0] : undefined;
 }
 
+export function selectSingleZIP(files:ListedFile[],title:string,system:System) {
+  const ext = system.extensions[0];
+  if (!ext) return undefined;
+  const archives = files.filter(file=>file.path && extension(file.path)==="zip" &&
+    !file.members?.length && matchesName(file.path,title,system,true));
+  if (archives.length !== 1) return undefined;
+  const file = archives[0].path;
+  return {file,filename:fileName(file).replace(/\.zip$/i,"."+ext),zipMemberExtension:ext};
+}
+
 function sources(query:object):SourceCandidate[] {
   const result = ether.sources.resolve(query);
   return Array.isArray(result?.candidates) ? result.candidates : [];
@@ -147,7 +157,8 @@ export function resolveIndexed(id:string,title:string,system:System):Selection |
       const filed = nzbRef
         ? sources({kind:"release_files",candidate:{nzbRef}})[0]
         : sources({kind:"release_files",candidate:{torrentRef:candidate.torrentRef,infoHash:candidate.infoHash}})[0];
-      const selected = selectFile(filed?.files || [],title,system);
+      const files = filed?.files || [];
+      const selected = selectFile(files,title,system) || (!nzbRef && selectSingleZIP(files,title,system));
       if (!selected) continue;
       const {filename,...paths} = selected;
       const release = {

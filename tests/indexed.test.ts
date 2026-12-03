@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {resolveIndexed, selectFile} from "../src/indexed.ts";
+import {resolveIndexed, selectFile, selectSingleZIP} from "../src/indexed.ts";
 import type {System} from "../src/systems.ts";
 
 const snes: System = {
@@ -51,4 +51,15 @@ test("a vetted Usenet selection requests the vault once and reuses the saved sel
   assert.equal(selected?.release.member,"A Game (USA).sfc");
   assert.deepEqual(resolveIndexed("title","A Game",snes),selected);
   assert.deepEqual(calls,["indexer_search","nzb_request","usenet_check","release_files"]);
+});
+
+test("debrid can use an exact-title ZIP when the provider omits its internal listing", () => {
+  assert.deepEqual(selectSingleZIP([
+    {path:"Other Title.zip"}, {path:"A Game II.zip"}, {path:"A Game (USA).zip"},
+  ],"A Game",snes), {
+    file:"A Game (USA).zip",filename:"A Game (USA).sfc",zipMemberExtension:"sfc",
+  });
+  assert.equal(selectSingleZIP([
+    {path:"A Game (Europe).zip"}, {path:"A Game (USA).zip"},
+  ],"A Game",snes),undefined);
 });

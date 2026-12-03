@@ -137,7 +137,7 @@ function startBridge() {
   let ready = false;
   let timer;
   let queue = Promise.resolve();
-  const saves = new SaveSync(fetch);
+  const saves = new SaveSync((url, init) => fetch(url, init));
   const send = (type, id, payload) => {
     const packet = JSON.stringify({ protocol, version: 1, type, nonce, id, payload });
     if (!native) parent.postMessage(packet, parentOrigin);

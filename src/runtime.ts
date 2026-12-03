@@ -1,4 +1,5 @@
 import {controller, systems} from "./systems";
+import {isHomebrewROM} from "./homebrew";
 
 const version = "4.2.3";
 const digest = "07d451bc06fa3ad04ab30d9b94eb63ac34ad0babee52d60357b002bde8f3850b";
@@ -51,6 +52,17 @@ function prepareCore(req:any) {
   const key = "runtime/"+version+"/"+system.core;
   const state = req.continuation || {step:"download", index:0, resources:{}};
   if (state.step === "download") {
+    if (item.hints.source === "homebrew") {
+      if (!isHomebrewROM(item.hints.romURL)) return {failed:"Invalid homebrew download URL."};
+      const romKey="homebrew/rom/"+item.id;
+      if (!exists(ether.kv.get(romKey))) {
+        const filename=item.hints.relative.split("/").pop();
+        const fetched=ether.http.fetchToCache({url:item.hints.romURL,libraryKey,name:filename});
+        if (!fetched.size || fetched.size>64*1024*1024) return {failed:"Invalid homebrew ROM size."};
+        ether.kv.put(romKey,fetched.blob);
+      }
+      if (assetsReady(kv(sharedKey)) && assetsReady(kv(key))) return {done:true};
+    }
     if (!exists(archiveRef)) {
       const fetched = ether.http.fetchToCache({url:release,libraryKey,name:"emulatorjs-"+version+".7z",resume:true});
       if (fetched.blob !== archiveRef) return {failed:"EmulatorJS release checksum mismatch."};
@@ -116,16 +128,19 @@ export function resolve(req:any) {
   if (!req.clientLaunch) return {status:200,body:{sources:[]}};
   const hints = req.item?.hints;
   const system = systems.find(entry => entry.id === hints?.system);
-  if (!system || !hints.sha1) return {status:409,body:{error:{code:"runtime_unavailable"}}};
+  const homebrew = hints?.source==="homebrew";
+  if (!system || (!homebrew && !hints.sha1)) return {status:409,body:{error:{code:"runtime_unavailable"}}};
   const bios = (hints.bios || []) as Array<{name:string;required:boolean;path:string}>;
   if (bios.some(entry => entry.required && !entry.path)) return {status:409,body:{error:{code:"bios_missing"}}};
   const shared = kv(sharedKey);
   const core = kv("runtime/"+version+"/"+system.core);
-  if (!assetsReady(shared) || !assetsReady(core)) {
+  const romRef=homebrew ? ether.kv.get("homebrew/rom/"+req.item.id) : "";
+  if ((homebrew && !exists(romRef)) || !assetsReady(shared) || !assetsReady(core)) {
     return {status:200,body:{pending:true,retryInMs:2000,job:"/ether/job/runtime"}};
   }
   const controllerHints = controller(system);
-  const compatibilityKey = version+":"+system.core+":"+hints.sha1;
+  if (homebrew) controllerHints.players=hints.players===2?2:1;
+  const compatibilityKey = version+":"+system.core+":"+(homebrew ? romRef.slice(5) : hints.sha1);
   const archive = hints.relative.toLowerCase().endsWith(".zip");
   const arcade = system.id === "arcade" || system.id === "mame2003plus";
   const ext = (archive && !arcade ? system.extensions[0] : hints.relative.split(".").pop()) || "bin";
@@ -133,7 +148,9 @@ export function resolve(req:any) {
   const romLabel = natural.replace(/[^a-zA-Z0-9_.-]/g,"_").slice(0,120) || "game";
   const romName = romLabel+"."+ext.toLowerCase();
   const romPath = "rom/"+romName;
-  const resources = {...shared,...core,[romPath]:{path:hints.path,name:romName,mime:archive && arcade ? "application/zip" : "application/octet-stream",unzip:archive && !arcade, size:hints.size, mtime:hints.mtime}};
+  const rom = homebrew ? {ref:romRef,name:romName,mime:"application/octet-stream"} :
+    {path:hints.path,name:romName,mime:archive && arcade ? "application/zip" : "application/octet-stream",unzip:archive && !arcade,size:hints.size,mtime:hints.mtime};
+  const resources = {...shared,...core,[romPath]:rom};
   const bioUrls = bios.map(entry => {
     const route="bios/"+entry.name;
     if (entry.path) resources[route]={path:entry.path,name:entry.name,mime:entry.name.endsWith(".zip") ? "application/zip" : "application/octet-stream"};

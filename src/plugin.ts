@@ -1,6 +1,7 @@
 import {detect, systems} from "./systems";
 import {metadata} from "./metadata";
 import {firmware, resolve, runtimeJob} from "./runtime";
+import {homebrewJob} from "./homebrew";
 
 const browsePath = "/ether/v1/kinds/games/";
 const scanJob = "/ether/job/scan";
@@ -33,9 +34,9 @@ function later(scan:Scan,message:string) {
 function prune(scan:Scan) {
   const page = ether.kinds.items("games",scan.cursor||"",100);
   const oldGames = (page.items||[]).filter((item:any) =>
-    item.level==="game" && JSON.parse(ether.kv.get("scan/"+item.id)||"null")?.seen!==scan.id);
+    item.level==="game" && item.hints?.source!=="homebrew" && JSON.parse(ether.kv.get("scan/"+item.id)||"null")?.seen!==scan.id);
 
-  const oldGroups = (page.items||[]).filter((item:any)=>item.level==="system"&&!scan.seen[item.id]);
+  const oldGroups = (page.items||[]).filter((item:any)=>item.level==="system"&&!scan.seen[item.id]&&!ether.kv.get("homebrew/"+item.id));
   const stale = oldGames.concat(oldGroups).map((item:any)=>item.id);
   if (stale.length) {
     ether.kinds.delete("games",stale);
@@ -104,7 +105,7 @@ function scanSlice(body:any) {
   ether.kv.put(hintKey,JSON.stringify(cached));
   const parentId=group(system.id);
   const items:any[]=[];
-  if (!scan.seen[parentId]) items.push({id:parentId,level:"system",title:system.label,fields:{system:system.label}});
+  if (!scan.seen[parentId] && !ether.kv.get("homebrew/"+parentId)) items.push({id:parentId,level:"system",title:system.label,fields:{system:system.label}});
   items.push({
     id,level:"game",parentId,title:cached.title,...cached.info,fields:{system:system.label},
     hints:{system:system.id,path:folder.root+"/"+relative,relative,sha1:cached.sha1,size:digest.size,mtime:digest.modTime,bios:firmware(folder.root,relative,system.bios||[])},
@@ -122,8 +123,20 @@ export function handle(req:any) {
   if (req.path==="/ether/configure") return reply({errors:{}});
   if (req.path==="/ether/view/library") return reply({title:"$t:library",spec:{
     specVersion:1,layout:"detail",header:[{kind:"page-header",title:"$t:library"}],
-    body:[{kind:"widget",widget:"ether.actionButton",props:{label:"$t:scan",action:"scan"}}],
+    body:[
+      {kind:"widget",widget:"ether.actionButton",props:{label:"$t:add_handheld",action:"add-homebrew"}},
+      {kind:"widget",widget:"ether.actionButton",props:{label:"$t:add_nes",action:"add-nesdev"}},
+      {kind:"widget",widget:"ether.actionButton",props:{label:"$t:scan",action:"scan"}},
+    ],
   }});
+  if (req.path==="/ether/action/add-homebrew") return reply({job:"/ether/job/homebrew"});
+  if (req.path==="/ether/action/add-nesdev") return reply({job:"/ether/job/nesdev"});
+  if (req.path==="/ether/job/homebrew"||req.path==="/ether/job/nesdev") {
+    try {
+      const collection=req.path.endsWith("nesdev")?"nesdev":"handheld";
+      return reply(homebrewJob({continuation:body.continuation||{collection,index:0,added:0}}));
+    } catch {return reply({failed:"Could not add the homebrew collection."});}
+  }
   if (req.path==="/ether/action/scan") return reply({job:scanJob});
   if (req.path==="/ether/action/scheduled-scan") {
     const interval=Number(ether.settings.get().scanInterval);

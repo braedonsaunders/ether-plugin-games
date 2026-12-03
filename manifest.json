@@ -1,7 +1,7 @@
 {
   "id": "org.ether.games",
   "name": "Games",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Browse ROM folders and play on Vela with saves shared across devices.",
   "ether": {
     "protocol": 1,
@@ -31,7 +31,8 @@
         "id.twitch.tv",
         "api.rawg.io",
         "images.igdb.com",
-        "media.rawg.io"
+        "media.rawg.io",
+        "hh3.gbdev.io"
       ],
       "secrets": [
         "igdbClientId",
@@ -87,6 +88,21 @@
               "type": "string",
               "label": "Platform",
               "indexed": true
+            },
+            {
+              "key": "developer",
+              "type": "string",
+              "label": "Developer"
+            },
+            {
+              "key": "license",
+              "type": "string",
+              "label": "License"
+            },
+            {
+              "key": "source",
+              "type": "string",
+              "label": "Source"
             }
           ],
           "present": {

@@ -5,6 +5,13 @@ titles by platform and optionally looks up descriptions and artwork through
 IGDB and RAWG. Vela plays titles in its isolated browser player. SRAM and ten
 save-state slots follow the viewer from device to device.
 
+The built-in handheld collection reads Homebrew Hub manifests for Game Boy,
+Game Boy Color and Game Boy Advance. The NESdev collection uses the licensed
+entries published by NESdev through the same API. The plugin imports metadata
+and records each title's developer and licence. It downloads the ROM only
+when a viewer starts the game. Concentration Room and Furniture Fight offer
+same-screen two-player play.
+
 ## Setup
 
 Requires Ether **0.3.31** and a Vela client with the Games play contract.
@@ -16,7 +23,8 @@ Requires Ether **0.3.31** and a Vela client with the Games play contract.
    or in `bios/` at the root of the grant.
 3. Optionally enter Twitch client credentials (for IGDB) and a RAWG API
    key in plugin settings. The scan can run without them.
-4. Open **ROM library** on the plugin page and choose **Scan ROM folders**.
+4. Open **ROM library** on the plugin page. Choose a homebrew collection to
+   add licensed titles, or choose **Scan ROM folders** for your own files.
    The default schedule is manual. The owner can opt in to daily or weekly scans.
 
 Use single-file disc images for PS1 and PC Engine CD. Non-arcade ZIPs must

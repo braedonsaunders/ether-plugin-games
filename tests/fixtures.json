@@ -52,6 +52,24 @@
           "code": "bios_missing"
         }
       }
+    },
+    {
+      "name": "add-homebrew",
+      "method": "POST",
+      "path": "/ether/action/add-homebrew",
+      "wantStatus": 200,
+      "wantFields": {
+        "job": "/ether/job/homebrew"
+      }
+    },
+    {
+      "name": "add-nesdev",
+      "method": "POST",
+      "path": "/ether/action/add-nesdev",
+      "wantStatus": 200,
+      "wantFields": {
+        "job": "/ether/job/nesdev"
+      }
     }
   ]
 }

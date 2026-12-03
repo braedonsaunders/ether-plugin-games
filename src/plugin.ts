@@ -1,11 +1,15 @@
 import {detect, systems} from "./systems";
-import {metadata} from "./metadata";
+import {metadata, metadataVersion} from "./metadata";
+import {landscapeArt, platformItem, type Art} from "./presentation";
 import {firmware, resolve, runtimeJob} from "./runtime";
-import {homebrewJob} from "./homebrew";
+import {homebrewJob,readHomebrew} from "./homebrew";
 
 const browsePath = "/ether/v1/kinds/games/";
 const scanJob = "/ether/job/scan";
 const group = (system:string) => "platform-"+system;
+const presentationRefresh = "/ether/job/presentation-refresh";
+const presentationCursorKey = "presentation/1.1.0/cursor";
+const presentationDoneKey = "presentation/1.1.0/done";
 
 type Folder = {root:string; path:string; cursor?:string; pending?:Entry[]};
 type Entry = {path:string; name:string; dir:boolean; size:number; mtime:number};
@@ -97,23 +101,66 @@ function scanSlice(body:any) {
   } else {
     digest=ether.folders.hash(folder.root,relative,{algorithms:["sha1"]});
   }
-  if (!cached || cached.sha1!==digest.sha1 || cached.system!==system.id || (!cached.info.summary&&!cached.info.art)) {
+  if (!cached || cached.sha1!==digest.sha1 || cached.system!==system.id || cached.metadataVersion!==metadataVersion || (!cached.info.summary&&!cached.info.art)) {
     const title=titleOf(entry.name);
-    cached={title,info:metadata(title,system),system:system.id,sha1:digest.sha1};
+    cached={title,info:metadata(title,system),metadataVersion,system:system.id,sha1:digest.sha1};
   }
   cached.seen=scan.id;
   ether.kv.put(hintKey,JSON.stringify(cached));
   const parentId=group(system.id);
   const items:any[]=[];
-  if (!scan.seen[parentId] && !ether.kv.get("homebrew/"+parentId)) items.push({id:parentId,level:"system",title:system.label,fields:{system:system.label}});
+  if (!scan.seen[parentId]) items.push(platformItem(system));
   items.push({
-    id,level:"game",parentId,title:cached.title,...cached.info,fields:{system:system.label},
+    id,level:"game",parentId,title:cached.title,...cached.info,fields:{...cached.info.fields,system:system.label},
     hints:{system:system.id,path:folder.root+"/"+relative,relative,sha1:cached.sha1,size:digest.size,mtime:digest.modTime,bios:firmware(folder.root,relative,system.bios||[])},
   });
   ether.kinds.upsert("games",items);
   scan.seen[parentId]=true;
   folder.pending.shift();
   return later(scan,"Imported "+cached.title+".");
+}
+
+function refreshPresentation() {
+  // Walk only stored games, so an update preserves IDs, saves and the owner's
+  // catalogue selection. Persist the cursor after each successful upsert.
+  if (ether.kv.get(presentationDoneKey)) return {done:true};
+  const cursor=ether.kv.get(presentationCursorKey)||"";
+  const page=ether.kinds.items("games",cursor,1);
+  const item=page.items?.[0];
+  if (item?.level==="system") {
+    const system=systems.find(entry=>item.id===group(entry.id));
+    if (system) {
+      ether.kinds.upsert("games",[{...item,...platformItem(system),summary:""}]);
+    }
+  } else if (item?.level==="game") {
+    const system=systems.find(entry=>entry.id===item.hints?.system);
+    if (item.hints?.source==="homebrew" && item.id.startsWith("homebrew-")) {
+      const updated=readHomebrew(item.id.slice("homebrew-".length));
+      if (updated && updated.parentId===item.parentId) {
+        ether.kinds.upsert("games",[{...item,summary:updated.summary,year:updated.year,art:updated.art,fields:updated.fields}]);
+      }
+    } else if (system) {
+      const updated=metadata(item.title,system);
+      const oldArt:Art[]=(item.art||[]).flatMap((art:Art)=>
+        art.role==="poster" && art.url.startsWith("https://media.rawg.io/")
+          ? landscapeArt(art.url,art.width,art.height) : [art],
+      );
+      ether.kinds.upsert("games",[{
+        ...item,
+        summary:updated.summary || item.summary,
+        year:updated.year || item.year,
+        art:updated.art || oldArt,
+        fields:{...item.fields,...updated.fields,system:system.label},
+      }]);
+    }
+  }
+  if (page.nextCursor) {
+    ether.kv.put(presentationCursorKey,page.nextCursor);
+    return {continueInMs:100,progress:"Refreshing game and platform presentation."};
+  }
+  ether.kv.put(presentationDoneKey,"1");
+  ether.kv.delete(presentationCursorKey);
+  return {done:true};
 }
 
 function reply(body:any) {return {status:200,body};}
@@ -138,6 +185,13 @@ export function handle(req:any) {
     } catch {return reply({failed:"Could not add the homebrew collection."});}
   }
   if (req.path==="/ether/action/scan") return reply({job:scanJob});
+  if (req.path==="/ether/action/scheduled-presentation-refresh") {
+    return reply(ether.kv.get(presentationDoneKey) ? {} : {job:presentationRefresh});
+  }
+  if (req.path===presentationRefresh) {
+    try {return reply(refreshPresentation());}
+    catch {return reply({failed:"Could not refresh game presentation. The next scheduled refresh will retry."});}
+  }
   if (req.path==="/ether/action/scheduled-scan") {
     const interval=Number(ether.settings.get().scanInterval);
     if (interval!==24 && interval!==168) return reply({});

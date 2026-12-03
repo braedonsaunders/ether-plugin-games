@@ -1,4 +1,5 @@
 import { systems } from "./systems";
+import {landscapeArt, platformItem, type Art} from "./presentation";
 
 const origin = "https://hh3.gbdev.io";
 const licenseAllowlist = new Set([
@@ -20,6 +21,26 @@ const nesdev = ["annalog","croom","novathesquirrel","rhde","thwaite","zap-ruder"
 const collections:Record<string,string[]> = {handheld,nesdev};
 const boards:Record<string,string> = {GB:"database-gb",GBC:"database-gb",GBA:"database-gba",NES:"database-nes"};
 const twoPlayer = new Set(["croom","rhde"]);
+const genres = [
+  "Action","Adventure","Arcade","Card Game","Educational","Fighting","Interactive Fiction",
+  "Metroidvania","Platform","Platformer","Puzzle","Racing","Rhythm","RPG","Shooter","Simulation",
+  "Sports","Strategy","Survival","Visual Novel",
+];
+const genreNames = new Map(genres.map(name=>[name.toLowerCase(),name]));
+const imageFile = /\.(png|jpe?g|gif|webp|bmp)$/i;
+// Verified against the author's GPL-licensed cover/cover.png. The Hub
+// lists it under screenshots, alongside the actual gameplay screenshots.
+const verifiedCovers:Record<string,string> = {"minicraft-gba":"cover.png"};
+const boxArtFile = /(?:^|[\/_ -])box[ _-]?(?:art|cover|front)(?:[ _.\/-]|$)/i;
+
+function assetLicense(value:unknown) {
+  return typeof value==="string" ? value.trim().replace(/\s+(?=4\.0$)/,"-") : "";
+}
+
+function developerName(value:any):string {
+  if (typeof value==="string") return value.trim();
+  return typeof value?.name==="string" ? value.name.trim() : "";
+}
 // Concentration Room's Hub entry omits its description. The author documents
 // the story, solitaire, versus and two-player rules in pinobatch/croom-nes.
 const summaries:Record<string,string> = {
@@ -48,7 +69,7 @@ export function manifestItem(row:any, expected:string) {
   if (!row || row.slug!==expected || !safeSlug(row.slug) || row.typetag!=="game" ||
     typeof row.repository!=="string" || !/^https:\/\//i.test(row.repository)) return null;
   const system=systems.find(entry=>entry.id===String(row.platform).toLowerCase());
-  const license=String(row.gameLicense||row.license||"").replace(/\s+(?=4\.0$)/,"-");
+  const license=assetLicense(row.gameLicense||row.license);
   if (!system || !licenseAllowlist.has(license) || row.basepath!==boards[row.platform]) return null;
   const accepted = ["gb","gbc"].includes(system.id) ? /\.(?:gbc|gb)$/i : new RegExp("\\."+system.id+"$","i");
   const files = Array.isArray(row.files) ? row.files.filter((file:any)=>
@@ -56,19 +77,44 @@ export function manifestItem(row:any, expected:string) {
   const rom = files.find((file:any)=>file.default) || files[0];
   const url = asset(row,rom?.filename);
   if (!url || typeof row.title!=="string" || !row.title.trim()) return null;
-  const author=Array.isArray(row.developer) ? row.developer.map((entry:any)=>typeof entry==="string" ? entry : entry?.name).filter(Boolean).join(", ") : row.developer;
-  if (typeof author!=="string" || !author.trim()) return null;
-  const screenshot = Array.isArray(row.screenshots) ? row.screenshots.find((file:any)=>typeof file==="string"&&/\.(png|jpe?g|gif|webp)$/i.test(file)) : "";
-  const artURL=asset(row,screenshot);
-  const description=typeof row.description==="string" ? row.description.slice(0,2800) : "";
-  const summary=description || summaries[row.slug] || `${row.title} is an open-source ${system.label} game by ${author}.`;
-  const id="homebrew-"+row.slug;
+  const developer = (Array.isArray(row.developer) ? row.developer : [row.developer]).map(developerName)
+    .filter(Boolean).join(", ").slice(0,400);
+  if (!developer) return null;
+
+  const art:Art[] = [];
+  if (licenseAllowlist.has(assetLicense(row.assetsLicense ?? license))) {
+    const images = Array.isArray(row.screenshots) ? row.screenshots.filter((file:unknown):file is string=>
+      typeof file==="string" && imageFile.test(file) && !!asset(row,file),
+    ) : [];
+    const explicitCover = [row.boxArt,row.cover].find(file=>typeof file==="string" && imageFile.test(file) && !!asset(row,file));
+    const cover = explicitCover || images.find((file:string)=>file===verifiedCovers[row.slug] || boxArtFile.test(file));
+    const screenshot = images.find((file:string)=>file!==cover);
+    if (cover) art.push({role:"poster",url:asset(row,cover)});
+    if (screenshot) art.push(...landscapeArt(asset(row,screenshot)));
+  }
+  const description=typeof row.description==="string" ? row.description.trim().slice(0,2800) : "";
+  const summary=description || summaries[row.slug] || "";
+  const year = Number(typeof row.date==="string" ? row.date.match(/\b(?:19|20)\d{2}\b/)?.[0] : row.date);
+  const genre = Array.isArray(row.tags) ? [...new Set(row.tags.flatMap((tag:unknown)=>{
+    const name = typeof tag==="string" ? genreNames.get(tag.trim().toLowerCase()) : undefined;
+    return name ? [name] : [];
+  }))] : [];
+  const players = Number.isInteger(row.players) && row.players>0 ? row.players : twoPlayer.has(row.slug) ? 2 : undefined;
   return {
-    id,level:"game",parentId:"platform-"+system.id,title:row.title.slice(0,160),summary,
-    art:artURL ? [{role:"poster",url:artURL}] : [],
-    fields:{system:system.label,developer:author.slice(0,400),license,source:row.platform==="NES" ? "NESdev" : "Homebrew Hub"},
-    hints:{system:system.id,source:"homebrew",romURL:url,relative:rom.filename,bios:[],players:twoPlayer.has(row.slug)?2:1},
+    id:"homebrew-"+row.slug,level:"game",parentId:"platform-"+system.id,title:row.title.slice(0,160),summary,
+    year:Number.isInteger(year) && year>=1970 && year<=9999 ? year : undefined,
+    art,
+    fields:{system:system.label,developer,players,genre,license,source:row.platform==="NES" ? "NESdev" : "Homebrew Hub"},
+    hints:{system:system.id,source:"homebrew",romURL:url,relative:rom.filename,bios:[],players:players ?? 1},
   };
+}
+
+export function readHomebrew(slug:string) {
+  if (!safeSlug(slug)) return null;
+  const response=ether.http.fetch({url:`${origin}/api/entry/${slug}.json`});
+  if (response.status===404) return null;
+  if (response.status!==200) throw new Error("Homebrew Hub could not load the game manifest.");
+  return manifestItem(JSON.parse(response.body),slug);
 }
 
 export function homebrewJob(body:any) {
@@ -81,16 +127,12 @@ export function homebrewJob(body:any) {
     if (groups.length) ether.kinds.upsert("games",groups);
     return {done:true,progress:`Added ${state.added} licensed games.`};
   }
-  const response=ether.http.fetch({url:`${origin}/api/entry/${slug}.json`});
-  if (response.status!==200) return {failed:"Homebrew Hub could not load its game manifests."};
-  const item=manifestItem(JSON.parse(response.body),slug);
+  const item=readHomebrew(slug);
   const groups=state.groups||{};
   if (item) {
-    const group=groups[item.parentId] || {
-      id:item.parentId,level:"system",title:item.fields.system,fields:{system:item.fields.system},
-      art:item.art,childCount:0,leafCount:0,
-    };
-    if (group.childCount===0) ether.kinds.upsert("games",[group]);
+    const system=systems.find(entry=>entry.id===item.hints.system)!;
+    const group=groups[item.parentId] || {...platformItem(system),childCount:0,leafCount:0};
+    if (group.childCount===0) ether.kinds.upsert("games",[platformItem(system)]);
     ether.kinds.upsert("games",[item]);
     group.childCount++;
     group.leafCount=group.childCount;

@@ -50,10 +50,10 @@
         {
           "key": "games",
           "label": "Games",
-          "media": "photo",
+          "media": "video",
           "library": {
             "name": "Games",
-            "experience": "games",
+            "experience": "watch",
             "tabs": [
               {
                 "key": "platforms",
@@ -67,20 +67,49 @@
                 "kind": "library",
                 "level": "game"
               }
-            ]
+            ],
+            "card": "landscape"
           },
           "levels": [
             {
               "key": "system",
               "label": "Platform",
               "role": "system",
-              "container": true
+              "container": true,
+              "media": "video",
+              "presentation": {
+                "cardShape": "landscape",
+                "viewerActions": []
+              }
             },
             {
               "key": "game",
-              "label": "Game",
+              "label": "Games",
               "role": "game",
-              "launchable": true
+              "launchable": true,
+              "media": "video",
+              "presentation": {
+                "cardShape": "landscape",
+                "viewerActions": [],
+                "detailFacts": [
+                  {
+                    "field": "players",
+                    "label": "Players"
+                  },
+                  {
+                    "field": "year",
+                    "label": "Year"
+                  },
+                  {
+                    "field": "genre",
+                    "label": "Genre"
+                  },
+                  {
+                    "field": "developer",
+                    "label": "Developer"
+                  }
+                ]
+              }
             }
           ],
           "fields": [
@@ -104,6 +133,17 @@
               "key": "source",
               "type": "string",
               "label": "Source"
+            },
+            {
+              "key": "players",
+              "type": "int",
+              "label": "Players"
+            },
+            {
+              "key": "genre",
+              "type": "strings",
+              "label": "Genre",
+              "indexed": true
             }
           ],
           "present": {
@@ -123,7 +163,8 @@
               "title"
             ],
             "facets": [
-              "system"
+              "system",
+              "genre"
             ],
             "search": true
           },
@@ -147,6 +188,10 @@
       {
         "every": "15m",
         "call": "/ether/action/scheduled-scan"
+      },
+      {
+        "every": "15m",
+        "call": "/ether/action/scheduled-presentation-refresh"
       }
     ],
     "summary": "$t:summary",

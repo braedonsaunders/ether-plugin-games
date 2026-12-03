@@ -1,6 +1,15 @@
 import type {System} from "./systems";
 
-type Metadata = {summary?:string; year?:number; art?: Array<{role:string;url:string}>};
+import {landscapeArt, type Art} from "./presentation";
+
+type Metadata = {
+  summary?:string;
+  year?:number;
+  art?:Art[];
+  fields?:{developer?:string;genre?:string[];players?:number;source?:string};
+};
+
+export const metadataVersion = 2;
 const tokenKey = "metadata/igdb/expiry";
 
 function call(req: any) {
@@ -29,6 +38,13 @@ function normalized(value: string) {
   return value.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]/g,"");
 }
 
+function names(values:unknown):string[] {
+  if (!Array.isArray(values)) return [];
+  return [...new Set(values.flatMap(entry=>
+    typeof entry?.name==="string" && entry.name.trim() ? [entry.name.trim().slice(0,80)] : [],
+  ))].slice(0,12);
+}
+
 function igdb(title: string, system: System): Metadata | null {
   const id = ether.secret.get("igdbClientId");
   const secret = ether.secret.get("igdbClientSecret");
@@ -39,7 +55,7 @@ function igdb(title: string, system: System): Metadata | null {
   const rows = call({
     method:"POST", url:"https://api.igdb.com/v4/games",
     headers:{"Client-ID":id,"Authorization":"Bearer "+bearer},
-    body:`search ${search}; fields name,summary,first_release_date,cover.image_id; where platforms = (${system.igdb}); limit 10;`,
+    body:`search ${search}; fields name,summary,first_release_date,cover.image_id,genres.name,involved_companies.developer,involved_companies.company.name,multiplayer_modes.platform,multiplayer_modes.offlinemax,multiplayer_modes.offlinecoopmax,game_modes.name; where platforms = (${system.igdb}); limit 10;`,
   });
   if (!rows) {
     ether.secret.delete("igdbAccessToken");
@@ -48,7 +64,17 @@ function igdb(title: string, system: System): Metadata | null {
   const row = rows.find((entry:any) => normalized(entry.name) === normalized(title));
   if (!row) return null;
   const cover = row.cover?.image_id;
+  const developers = names(row.involved_companies?.filter((entry:any)=>entry.developer).map((entry:any)=>entry.company));
+  const genre = names(row.genres);
+  const gameModes = names(row.game_modes);
+  const playerCounts = (row.multiplayer_modes || [])
+    .filter((mode:any)=>mode.platform===system.igdb)
+    .flatMap((mode:any)=>[mode.offlinemax,mode.offlinecoopmax])
+    .filter((count:unknown)=>Number.isInteger(count) && Number(count)>0);
+  const players = playerCounts.length ? Math.max(...playerCounts) :
+    gameModes.length===1 && gameModes[0]==="Single player" ? 1 : undefined;
   return {
+    fields:{developer:developers.join(", ").slice(0,400)||undefined,genre:genre.length ? genre : undefined,players,source:"IGDB"},
     summary: typeof row.summary === "string" ? row.summary.slice(0,4000) : undefined,
     year: row.first_release_date ? new Date(row.first_release_date*1000).getUTCFullYear() : undefined,
     art: typeof cover === "string" && /^[a-z0-9]+$/i.test(cover) ? [{role:"poster",url:`https://images.igdb.com/igdb/image/upload/t_cover_big/${cover}.jpg`}] : undefined,
@@ -65,18 +91,31 @@ function rawg(title: string, system: System): Metadata | null {
   if (!Number.isSafeInteger(row?.id)) return null;
   const result = call({url:`${base}/${row.id}?${auth}`}) || row;
   const art = result.background_image;
+  const genre = names(result.genres);
+  const developer = names(result.developers).join(", ").slice(0,400);
   return {
+    fields:{developer:developer||undefined,genre:genre.length ? genre : undefined,source:"RAWG"},
     summary: typeof result.description_raw === "string" ? result.description_raw.slice(0,4000) : undefined,
     year: /^\d{4}-/.test(result.released || "") ? Number(result.released.slice(0,4)) : undefined,
-    art: typeof art === "string" && art.startsWith("https://media.rawg.io/") ? [{role:"poster",url:art}] : undefined,
+    art: typeof art === "string" && art.startsWith("https://media.rawg.io/") ? landscapeArt(art) : undefined,
   };
 }
 
 export function metadata(title:string,system:System):Metadata {
   let primary:Metadata | null = null;
   try { primary = igdb(title,system); } catch {}
-  if (primary?.art && primary.summary) return primary;
+  if (primary?.art && primary.summary && primary.fields?.developer && primary.fields.genre) return primary;
   let secondary:Metadata | null = null;
   try { secondary = rawg(title,system); } catch {}
-  return {summary:primary?.summary || secondary?.summary,year:primary?.year || secondary?.year,art:primary?.art || secondary?.art};
+  return {
+    summary:primary?.summary || secondary?.summary,
+    year:primary?.year || secondary?.year,
+    art:primary?.art || secondary?.art,
+    fields:{
+      developer:primary?.fields?.developer || secondary?.fields?.developer,
+      genre:primary?.fields?.genre || secondary?.fields?.genre,
+      players:primary?.fields?.players,
+      source:[primary?.fields?.source,secondary?.fields?.source].filter(Boolean).join(", ") || undefined,
+    },
+  };
 }

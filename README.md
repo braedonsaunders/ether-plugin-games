@@ -53,3 +53,19 @@ under GPL-3.0. Ether fetches EmulatorJS and the selected core on first play.
 The upstream and per-core licences accompany the cached runtime files.
 
 RomM, Playnite, VR, internet NetPlay and threaded cores are outside v1.
+
+## Catalogue artwork and metadata
+
+The original platform illustrations in `assets/platforms/` are Ether Games
+artwork under this repository's MIT license. The catalogue uses immutable
+copies from this repository.
+
+Licensed Homebrew Hub and NESdev metadata supplies release years, developers,
+genres, and known player counts. Game images use the entry's asset license
+when supplied. Cover art is stored as a poster, and screenshots are served as
+landscape artwork. The 1.1.0 scheduled presentation refresh updates existing
+catalogue entries in place.
+
+With provider keys configured, ROM metadata and artwork can come from
+[IGDB](https://www.igdb.com/) and [RAWG](https://rawg.io/). IGDB supplies box
+covers. RAWG supplies landscape background art and supplementary metadata.

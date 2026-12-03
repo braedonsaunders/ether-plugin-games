@@ -35,6 +35,31 @@ export function inputValues(descriptor, event) {
   return [];
 }
 
+// Keep a stalled upgrade from blocking later player commands.
+function waitForRelay(socket) {
+  return new Promise((resolve,reject)=>{
+    function cleanup() {
+      clearTimeout(timer);
+      socket.removeEventListener("open",opened);
+      socket.removeEventListener("error",failed);
+      socket.removeEventListener("close",failed);
+    }
+    function opened() {
+      cleanup();
+      resolve();
+    }
+    function failed() {
+      cleanup();
+      reject(new Error("Controller relay unavailable."));
+      if (socket.readyState<WebSocket.CLOSING) socket.close();
+    }
+    const timer=setTimeout(failed,5000);
+    socket.addEventListener("open",opened);
+    socket.addEventListener("error",failed);
+    socket.addEventListener("close",failed);
+  });
+}
+
 export function attachControllers({getDescriptor,getGameManager,emit}) {
   let connection = null;
   const slots = new Map();
@@ -131,12 +156,8 @@ export function attachControllers({getDescriptor,getGameManager,emit}) {
     const slot=payload?.slot;
     if (!Number.isInteger(slot)||slot<2||slot>getDescriptor().controller.players) throw new Error("Invalid controller slot.");
     const socket=relay();
-    if (socket.readyState===WebSocket.CONNECTING) {
-      await new Promise((resolve,reject)=>{
-        socket.addEventListener("open",resolve,{once:true});
-        socket.addEventListener("close",()=>reject(new Error("Controller relay unavailable.")),{once:true});
-      });
-    }
+    if (socket.readyState===WebSocket.CONNECTING) await waitForRelay(socket);
+    if (socket.readyState!==WebSocket.OPEN) throw new Error("Controller relay unavailable.");
     socket.send(JSON.stringify({type:type==="reserveController" ? "reserve" : "revoke",slot}));
   }
 

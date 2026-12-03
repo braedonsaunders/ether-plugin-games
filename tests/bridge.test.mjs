@@ -38,7 +38,7 @@ async function player(t, framed, handleFetch) {
   };
   const launch = {
     titleId: 'fixture', name: 'Fixture', system: 'n64', bios: [],
-    runtime: { loaderUrl: 'https://ether.example/loader.js' },
+    runtime: { playerUrl: 'https://ether.example/launch/player/', loaderUrl: 'https://ether.example/loader.js' },
     saves: {
       sramUrl: 'https://ether.example/sram',
       stateUrlTemplate: 'https://ether.example/states/{slot}',
@@ -161,4 +161,53 @@ test('save conflict confirmation keeps the original local bytes', async t => {
   await settle();
   assert.equal(writes, 2);
   assert.deepEqual(outbound.slice(-1).map(event => [event.type, event.id]), [['ack', 'confirm']]);
+});
+
+test('a stalled relay reservation releases the command queue before the host timeout', async t => {
+  const { outbound, requests, send, settle } = await player(t, false);
+  let relay;
+  class ConnectingSocket extends EventTarget {
+    static CONNECTING = 0;
+    static OPEN = 1;
+    static CLOSING = 2;
+    static CLOSED = 3;
+    readyState = ConnectingSocket.CONNECTING;
+    constructor() {
+      super();
+      relay = this;
+    }
+    close() {
+      this.readyState = ConnectingSocket.CLOSED;
+      this.dispatchEvent(new Event('close'));
+    }
+  }
+  const previousSocket = Object.getOwnPropertyDescriptor(globalThis, 'WebSocket');
+  Object.defineProperty(globalThis, 'WebSocket', {value: ConnectingSocket, configurable: true});
+  t.after(() => {
+    if (previousSocket) Object.defineProperty(globalThis, 'WebSocket', previousSocket);
+    else delete globalThis.WebSocket;
+  });
+  let expire;
+  t.mock.method(globalThis, 'setTimeout', (callback, ms) => {
+    assert(ms > 0 && ms < 15_000);
+    expire = callback;
+    return 1;
+  });
+  t.mock.method(globalThis, 'clearTimeout', () => {});
+  send({type: 'init', id: 'init', payload: {muted: true}});
+  await settle();
+  assert.equal(outbound.at(-1).type, 'ready');
+  send({type: 'reserveController', id: 'reserve', payload: {slot: 2}});
+  send({type: 'invoke', id: 'save', payload: {actionId: 'save_state', value: 2}});
+  send({type: 'quit', id: 'quit'});
+  await settle();
+  assert.equal(relay.readyState, ConnectingSocket.CONNECTING);
+  assert.equal(outbound.at(-1).type, 'ready');
+  expire();
+  await settle();
+  assert.equal(relay.readyState, ConnectingSocket.CLOSED);
+  assert(requests.some(([url, options]) => url.endsWith('/states/2') && options.method === 'PUT'));
+  assert.deepEqual(outbound.slice(-4).map(event => [event.type, event.id]), [
+    ['error', 'reserve'], ['ack', 'save'], ['ack', 'quit'], ['quit', undefined],
+  ]);
 });

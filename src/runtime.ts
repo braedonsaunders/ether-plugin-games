@@ -197,7 +197,7 @@ export function resolve(req:any) {
   const companion = controllerHints.players > 1 ? {
     firstSlot:2,lastSlot:controllerHints.players,dir:"assets/pad",assets:["pad.css","pad.js"],configuration:controllerHints,
   } : undefined;
-  const parameter = {label:"Slot",min:1,max:limits.slots,default:1};
+  const parameter = {label:"Save slot",min:1,max:limits.slots,default:1};
   const menuActions = [
     {id:"save_state",label:"Save state",successLabel:"State saved",parameter},
     {id:"load_state",label:"Load state",successLabel:"State loaded",parameter},

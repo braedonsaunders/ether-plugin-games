@@ -139,6 +139,12 @@
               "indexed": true
             }
           ],
+          "art": [
+            {
+              "role": "still",
+              "label": "Gameplay still"
+            }
+          ],
           "present": {
             "plex": {
               "base": "photo"

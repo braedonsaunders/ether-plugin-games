@@ -8,8 +8,8 @@ const browsePath = "/ether/v1/kinds/games/";
 const scanJob = "/ether/job/scan";
 const group = (system:string) => "platform-"+system;
 const presentationRefresh = "/ether/job/presentation-refresh";
-const presentationCursorKey = "presentation/1.1.0/artwork/cursor";
-const presentationDoneKey = "presentation/1.1.0/artwork/done";
+const presentationCursorKey = "presentation/text-free-platform-heroes/cursor";
+const presentationDoneKey = "presentation/text-free-platform-heroes/done";
 
 type Folder = {root:string; path:string; cursor?:string; pending?:Entry[]};
 type Entry = {path:string; name:string; dir:boolean; size:number; mtime:number};

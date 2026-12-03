@@ -149,7 +149,10 @@ export function attachControllers({getDescriptor,getGameManager,emit}) {
 
   function close() {
     renew();
-    for (const slot of slots.keys()) release(slot);
+    for (const slot of slots.keys()) {
+      release(slot);
+      emit("controllerLeft",{slot});
+    }
   }
 
   return {command, inject, clearSlot, renew, close};

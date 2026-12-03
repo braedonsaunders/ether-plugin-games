@@ -36,8 +36,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/bin"
           CGO_ENABLED=0 go build -o "$RUNNER_TEMP/bin/ether" ./cmd/ether
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - name: Controller mapping tests
-        run: node --test tests/controller.test.mjs
+      - name: Player and controller tests
+        run: node --test tests/*.test.mjs
       - name: Stage the plugin
         run: |
           mkdir -p "$RUNNER_TEMP/plugin"

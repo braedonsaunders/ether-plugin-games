@@ -129,9 +129,9 @@ export function resolve(req:any) {
   const hints = req.item?.hints;
   const system = systems.find(entry => entry.id === hints?.system);
   const homebrew = hints?.source==="homebrew";
-  if (!system || (!homebrew && !hints.sha1)) return {status:409,body:{error:{code:"runtime_unavailable"}}};
+  if (!system || (!homebrew && !hints.sha1)) return {status:409,body:{error:{code:"runtime_unavailable",message:"The game runtime could not be started."}}};
   const bios = (hints.bios || []) as Array<{name:string;required:boolean;path:string}>;
-  if (bios.some(entry => entry.required && !entry.path)) return {status:409,body:{error:{code:"bios_missing"}}};
+  if (bios.some(entry => entry.required && !entry.path)) return {status:409,body:{error:{code:"bios_missing",message:"Add the required system BIOS files to the game library and rescan."}}};
   const shared = kv(sharedKey);
   const core = kv("runtime/"+version+"/"+system.core);
   const romRef=homebrew ? ether.kv.get("homebrew/rom/"+req.item.id) : "";
@@ -157,11 +157,19 @@ export function resolve(req:any) {
     return {name:entry.name,required:entry.required,url:entry.path ? uri(route) : null};
   });
   const descriptor = {
-    version:1,titleId:req.titleId,system:system.id,core:system.core,romUrl:uri(romPath),bios:bioUrls,
+    version:1,titleId:req.titleId,name:req.item.title,system:system.id,core:system.core,romUrl:uri(romPath),bios:bioUrls,
     saves:{sramUrl:uri("sram"),statesUrl:uri("states"),stateUrlTemplate:uri("states/{slot}"),firstSlot:1,lastSlot:limits.slots,maxSramBytes:limits.sram,maxStateBytes:limits.state,compatibilityKey},
     controller:controllerHints,coreOptions:{},runtime:{version,threads:false,playerUrl:uri("player/"),dataUrl:uri("data/"),loaderUrl:uri("data/loader.js")},
   };
-  return {status:200,body:{launch:{descriptor,script:"assets/player.mjs",modules:{"controller.mjs":"assets/controller.mjs"},padDir:"assets/pad",controller:controllerHints,resources,storage:[
+  const companion = controllerHints.players > 1 ? {
+    firstSlot:2,lastSlot:controllerHints.players,dir:"assets/pad",assets:["pad.css","pad.js"],configuration:controllerHints,
+  } : undefined;
+  const parameter = {label:"Slot",min:1,max:limits.slots,default:1};
+  const menuActions = [
+    {id:"save_state",label:"Save state",successLabel:"State saved",parameter},
+    {id:"load_state",label:"Load state",successLabel:"State loaded",parameter},
+  ];
+  return {status:200,body:{launch:{descriptor,companion,menuActions,script:"assets/player.mjs",modules:{"controller.mjs":"assets/controller.mjs"},padDir:"assets/pad",controller:controllerHints,resources,storage:[
     {path:"sram",slots:0,maxBytes:limits.sram},
     {path:"states",slots:limits.slots,maxBytes:limits.state,compatibility:compatibilityKey},
   ]}}};

@@ -1,7 +1,7 @@
 import { attachControllers } from './controller.mjs';
 
 // Ether serves this module inside the scoped Games player document.
-const protocol = 'ether.games';
+const protocol = 'ether.clientLaunch';
 const headers = { 'Content-Type': 'application/octet-stream' };
 const bytesEqual = (a, b) => a && b && a.length === b.length && a.every((byte, index) => byte === b[index]);
 
@@ -133,9 +133,6 @@ function startBridge() {
   const parentOrigin = window.ETHER_PARENT_ORIGIN;
   const native = parent === window;
   if (!launch || (!native && !parentOrigin)) return;
-  const viewport = document.createElement('style');
-  viewport.textContent = 'html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #000; } #game { width: 100%; height: 100%; }';
-  document.head.append(viewport);
   let nonce;
   let ready = false;
   let timer;
@@ -143,21 +140,25 @@ function startBridge() {
   const saves = new SaveSync((url, init) => fetch(url, init));
   const send = (type, id, payload) => {
     const packet = JSON.stringify({ protocol, version: 1, type, nonce, id, payload });
-    if (!native) parent.postMessage(packet, parentOrigin);
-    else if (window.VelaEmbed) window.VelaEmbed.postMessage(packet);
-    else window.webkit?.messageHandlers?.velaEmbed?.postMessage(packet);
+    (native ? window : parent).postMessage(packet, native ? '*' : parentOrigin);
   };
   const controllers = attachControllers({
     getDescriptor: () => launch,
     getGameManager: () => emulator?.gameManager,
     emit: (type, payload) => send(type, undefined, payload),
   });
-  const fail = (id, error) => {
+  let confirmation;
+  const operationKey = (type, payload) => JSON.stringify([type, payload?.actionId, payload?.value, payload?.background === true]);
+  const fail = (id, error, request) => {
     const conflict = error instanceof SaveConflict;
+    if (conflict && request) {
+      const token = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+      confirmation = { token, key: operationKey(request.type, request.payload) };
+    }
     send('error', id, {
       code: conflict ? 'save_conflict' : 'game_failed',
       message: conflict ? error.message : 'The game operation failed.',
-      ...(conflict && { key: error.key }),
+      ...(conflict && request && { confirmation: { label: 'Overwrite remote save', token: confirmation.token } }),
     });
   };
 
@@ -165,7 +166,7 @@ function startBridge() {
     return new Promise((resolve, reject) => {
       const fetchAsset = window.fetch.bind(window);
       window.fetch = (url, init) => {
-        // Keep loopback EmulatorJS previews on the release pinned by Ether.
+        // A loopback preview makes EmulatorJS check the upstream version. Ether owns the pinned release.
         if (url === 'https://cdn.emulatorjs.org/stable/data/version.json') return Promise.resolve(new Response(null, { status: 404 }));
         return fetchAsset(url, { ...init, credentials: 'omit' });
       };
@@ -173,12 +174,17 @@ function startBridge() {
       Object.defineProperty(window, 'localStorage', { value: undefined });
       Object.defineProperty(window, 'indexedDB', { value: undefined });
       Object.defineProperty(navigator, 'wakeLock', { value: undefined });
+      Object.assign(document.documentElement.style, { width: '100%', height: '100%' });
+      Object.assign(document.body.style, { width: '100%', height: '100%', margin: '0', overflow: 'hidden', backgroundColor: '#000' });
+      const display = document.getElementById('player') ?? document.getElementById('game');
+      if (!display) { reject(new Error('Game surface is missing')); return; }
+      Object.assign(display.style, { width: '100%', height: '100%' });
       const bios = Object.fromEntries(launch.bios.filter(file => file.url).map(file => ['/data/system/' + file.name, file.url]));
       Object.assign(window, {
-        EJS_player: '#game',
+        EJS_player: '#' + display.id,
         EJS_core: launch.core,
         EJS_gameUrl: launch.romUrl,
-        EJS_gameName: 'Vela game',
+        EJS_gameName: launch.name ?? 'Game',
         EJS_pathtodata: launch.runtime.dataUrl,
         EJS_defaultOptions: launch.coreOptions,
         EJS_externalFiles: bios,
@@ -219,20 +225,16 @@ function startBridge() {
           };
           emulator.downloadGameCore = () => installCore(launch, emulator).catch(reject);
           const startButton = document.querySelector('.ejs_start_button');
-          if (native) {
-            startButton?.click();
-          } else if (startButton) {
-            // The opaque frame needs its own trusted gesture for the
-            // emulator audio clock, even when all audio output is muted.
+          if (native) startButton?.click();
+          else if (startButton) {
             startButton.setAttribute('role', 'button');
             startButton.tabIndex = 0;
-            send('startRequired');
             startButton.addEventListener('keydown', event => {
-              if (event.key === 'Enter' || event.key === ' ') {
-                event.preventDefault();
-                startButton.click();
-              }
+              if (event.key !== 'Enter' && event.key !== ' ') return;
+              event.preventDefault();
+              startButton.click();
             });
+            send('startRequired');
           }
         },
         EJS_onGameStart() {
@@ -275,31 +277,39 @@ function startBridge() {
     }
     if (!ready) throw new Error('The game is still starting');
     const manager = emulator.gameManager;
-    const slot = payload?.slot;
-    if (type === 'captureState' || type === 'loadState') {
-      if (!Number.isInteger(slot) || slot < launch.saves.firstSlot || slot > launch.saves.lastSlot) throw new Error('Invalid save slot');
-    }
+    const overwrite = confirmation !== undefined && confirmation.token === payload?.confirmationToken &&
+      confirmation.key === operationKey(type, payload);
+    if (overwrite) confirmation = undefined;
     switch (type) {
       case 'pause':
+        if (payload?.background === true) {
+          physical({ type: 'reset' });
+          controllers.close();
+        }
         emulator.pause();
-        await flush(payload?.overwrite === true);
+        await flush(overwrite);
         break;
       case 'resume':
         emulator.play();
         break;
-      case 'captureState':
-        await saves.write('state:' + slot, slotUrl(slot), manager.getState(), {
-          compatibility: launch.saves.compatibilityKey, overwrite: payload?.overwrite === true,
-        });
-        break;
-      case 'loadState': {
-        const state = await saves.read('state:' + slot, slotUrl(slot));
-        if (!state) throw new Error('The state slot is empty');
-        manager.loadState(state);
+      case 'invoke': {
+        const slot = payload?.value;
+        if (!Number.isInteger(slot) || slot < launch.saves.firstSlot || slot > launch.saves.lastSlot) throw new Error('Invalid save slot');
+        if (payload.actionId === 'save_state') {
+          await saves.write('state:' + slot, slotUrl(slot), manager.getState(), {
+            compatibility: launch.saves.compatibilityKey, overwrite,
+          });
+        } else if (payload.actionId === 'load_state') {
+          const state = await saves.read('state:' + slot, slotUrl(slot));
+          if (!state) throw new Error('The state slot is empty');
+          manager.loadState(state);
+        } else {
+          throw new Error('Unknown player action');
+        }
         break;
       }
       case 'renew':
-        if (payload.titleId !== launch.titleId || payload.saves.compatibilityKey !== launch.saves.compatibilityKey) {
+        if (payload?.titleId !== launch.titleId || payload?.saves?.compatibilityKey !== launch.saves.compatibilityKey) {
           throw new Error('The running game has changed');
         }
         launch = payload;
@@ -307,21 +317,17 @@ function startBridge() {
         break;
       case 'quit':
         emulator.pause();
-        await flush(payload?.overwrite === true);
+        await flush(overwrite);
         ready = false;
         clearInterval(timer);
+        physical({ type: 'reset' });
         controllers.close();
+        send('ack', id);
         send('quit');
-        break;
-      case 'controllersClose':
-        controllers.close();
-        break;
+        return;
       case 'reserveController':
       case 'revokeController':
         await controllers.command(type, payload);
-        break;
-      case 'controllerInput':
-        controllers.inject(payload);
         break;
       default:
         throw new Error('Unknown game command');
@@ -329,42 +335,44 @@ function startBridge() {
     send('ack', id);
   }
 
+  const commands = new Set(['init', 'pause', 'resume', 'invoke', 'renew', 'quit', 'reserveController', 'revokeController']);
+  const physicalButtons = [0,8,1,9,10,11,12,13,2,3,14,15,4,5,6,7];
+  function physical(input) {
+    const manager = emulator.gameManager;
+    if (input.type === 'reset') {
+      for (let index = 0; index < 24; index++) manager.simulateInput(0, index, 0);
+    } else if (input.type === 'standardButton' && Number.isInteger(input.index) && typeof input.down === 'boolean') {
+      const mapped = input.index >= 0 && input.index < physicalButtons.length ? physicalButtons[input.index] : undefined;
+      if (mapped !== undefined) manager.simulateInput(0, mapped, Number(input.down));
+    } else if (input.type === 'axis') {
+      for (const [port, index, value] of controllerInput(input, launch.controller.players, launch.controller.buttons)) {
+        manager.simulateInput(port, index, value);
+      }
+    }
+  }
+
   function receive(raw) {
     let message;
     try { message = JSON.parse(raw); } catch { return; }
-    if (message?.protocol !== protocol || message.version !== 1 || typeof message.id !== 'string') return;
-    if (!nonce && message.type === 'init' && /^[a-f\d]{32}$/.test(message.nonce)) {
+    if (message?.protocol !== protocol || message.version !== 1) return;
+    if (ready && nonce && message.nonce === nonce && message.type === 'controllerInput' && message.id === undefined) {
+      if (message.payload?.slot === 1) physical(message.payload);
+      else controllers.inject(message.payload);
+      return;
+    }
+    if (typeof message.id !== 'string' || !commands.has(message.type)) return;
+    if (!nonce && message.type === 'init' && typeof message.nonce === 'string' && /^[a-f\d]{32}$/.test(message.nonce)) {
       nonce = message.nonce;
       clearInterval(hello);
     } else if (!nonce || message.nonce !== nonce || message.type === 'init') {
       return;
     }
-    queue = queue.then(() => run(message)).catch(error => fail(message.id, error));
+    queue = queue.then(() => run(message)).catch(error => fail(message.id, error, message));
   }
-  if (native) {
-    window.velaGameCommand = receive;
-    window.velaGameController = raw => {
-      if (!ready) return;
-      try {
-        const event = JSON.parse(raw);
-        if (event.slot === 1) {
-          const mapped = controllerInput(event, launch.controller.players, launch.controller.buttons);
-          for (const input of mapped) emulator.gameManager.simulateInput(...input);
-        } else {
-          controllers.inject(event);
-        }
-      } catch { /* ignore malformed controller messages */ }
-    };
-  }
-  else window.addEventListener('message', event => {
-    if (event.source === parent && event.origin === parentOrigin && typeof event.data === 'string') receive(event.data);
+  window.addEventListener('message', event => {
+    const trusted = native ? event.source === window : event.source === parent && event.origin === parentOrigin;
+    if (trusted && typeof event.data === 'string') receive(event.data);
   });
-  window.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && ready) {
-      event.preventDefault();
-      send('menu');
-    }
-  }, true);
   const hello = setInterval(() => send('hello'), 350);
   send('hello');
 }

@@ -119,8 +119,9 @@
   socket.addEventListener("message", event => {
     let message;
     try { message = JSON.parse(event.data); } catch { return; }
-    if (message.type === "joined" && Array.isArray(message.controller?.buttons)) {
-      layout(message.controller);
+    const configuration = message.configuration ?? message.controller;
+    if (message.type === "joined" && Array.isArray(configuration?.buttons)) {
+      layout(configuration);
       player.textContent = "Player " + message.slot;
       status.textContent = "Connected";
     } else if (message.type === "haptic" && Number.isFinite(message.durationMs)) {

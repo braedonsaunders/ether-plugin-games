@@ -27,3 +27,11 @@ export function platformItem(system:System) {
 export function landscapeArt(url:string,width?:number,height?:number):Art[] {
   return ["thumb","backdrop"].map(role=>({role,url,width,height}));
 }
+
+export function fixtureArtwork(sha1:string|undefined,system:System):Art[]|undefined {
+  if (system.id!=="snes" || sha1!=="5ba63f5842b3d65c10d64521d8c7a4a728d00290") return;
+  return landscapeArt(
+    "https://raw.githubusercontent.com/braedonsaunders/ether-plugin-games/4cb3d3a8cbff8242c2083f2b09c4ebfe100aba09/assets/homebrew/unnamed-snes-tech-demo-v3.jpg",
+    646,506,
+  );
+}

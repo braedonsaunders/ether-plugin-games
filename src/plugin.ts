@@ -115,7 +115,7 @@ function scanSlice(body:any) {
   items.push({
     id,level:"game",parentId,title:cached.title,...cached.info,
     art:gameArtwork(fixtureArtwork(digest.sha1,system) ?? cached.info.art,system),
-    fields:{...cached.info.fields,system:system.label},
+    fields:{...cached.info.fields,system:system.label,catalogueSource:"folders"},
     hints:{system:system.id,path:folder.root+"/"+relative,relative,sha1:cached.sha1,size:digest.size,mtime:digest.modTime,bios:firmware(folder.root,relative,system.bios||[])},
   });
   ether.kinds.upsert("games",items);

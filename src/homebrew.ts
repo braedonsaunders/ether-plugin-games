@@ -112,7 +112,7 @@ export function manifestItem(row:any, expected:string) {
     id:"homebrew-"+row.slug,level:"game",parentId:"platform-"+system.id,title:row.title.slice(0,160),summary,
     year:Number.isInteger(year) && year>=1970 && year<=9999 ? year : undefined,
     art:gameArtwork(art,system),
-    fields:{system:system.label,developer,players,genre,license,source:row.platform==="NES" ? "NESdev" : "Homebrew Hub"},
+    fields:{system:system.label,developer,players,genre,license,source:row.platform==="NES" ? "NESdev" : "Homebrew Hub",catalogueSource:row.platform==="NES" ? "nesdev" : "homebrew-hub"},
     hints:{system:system.id,source:"homebrew",romURL:url,relative:rom.filename,bios:[],players:players ?? 1},
   };
 }

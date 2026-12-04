@@ -18,9 +18,11 @@ function source(value: unknown, preparation?:ReturnType<typeof requestCatalogue>
   return {status:200,body:{value,maxAgeSec:5,job:preparation?.job,nextRefreshSec:preparation?.nextRefreshSec}};
 }
 
-function systemItems() {
-  // kinds.items is ordered by external ID. All platform IDs share a prefix.
-  const page = ether.kinds.items("games","platform-",systems.length);
+function systemItems(viewer: boolean) {
+  // The screen applies the same selected catalogues and rules as the library.
+  const page = viewer
+    ? ether.kinds.browse("games",{level:"system",sort:"title",limit:systems.length})
+    : ether.kinds.items("games","platform-",systems.length);
   return ((page.items ?? []) as StoredItem[])
     .filter(item => item.level==="system" && item.id.startsWith("platform-"))
     .sort((left, right) => left.title.localeCompare(right.title))
@@ -73,9 +75,10 @@ export function screenSource(path: string, body: {args?: Record<string, unknown>
     const viewerId = Number(headers?.["X-Ether-Viewer"] ?? headers?.["x-ether-viewer"]);
     return source(recentGames(viewerId,body?.args?.tab));
   }
+  const viewer = Boolean(headers?.["X-Ether-Viewer"] || headers?.["x-ether-viewer"]);
   if (route==="systems") {
     const preparation=requestCatalogue();
-    return source({items:systemItems(),loading:preparation.loading,failed:preparation.failed},preparation);
+    return source({items:systemItems(viewer),loading:preparation.loading,failed:preparation.failed},preparation);
   }
   if (route!=="system" && route!=="system-games") return;
   const id = body?.args?.id;
@@ -89,7 +92,7 @@ export function screenSource(path: string, body: {args?: Record<string, unknown>
   }
   const after = body?.args?.after;
   const cursor = typeof after==="string" && /^[A-Za-z0-9][A-Za-z0-9._~-]{0,511}$/.test(after) ? after : "";
-  if (headers?.["X-Ether-Viewer"] || headers?.["x-ether-viewer"]) {
+  if (viewer) {
     try {
       const page=ether.kinds.browse("games",{parentId,level:"game",sort:"title",cursor,limit:titlePageSize});
       return source({items:(page.items || []).map((item:StoredItem)=>itemCard(item.id)),next:page.nextCursor || ""});

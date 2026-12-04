@@ -18,7 +18,7 @@ export const platforms:Record<string,string[]> = {
 const batchSize = 100;
 
 type Result = {
-  game?:{value:string}; name?:{value:string}; released?:{value:string}; description?:{value:string};
+  game?:{value:string}; name?:{value:string}; released?:{value:string}; description?:{value:string}; genres?:{value:string};
 };
 
 type Progress = {platform:number; cursor:string; added:number};
@@ -26,7 +26,8 @@ type Progress = {platform:number; cursor:string; added:number};
 function cataloguePage(ids:string[], cursor:string):Result[] {
   const after = /^Q[1-9][0-9]*$/.test(cursor) ? `FILTER(STR(?game) > STR(wd:${cursor}))` : "";
   const query = `
-    SELECT ?game ?name ?description (MIN(?release) AS ?released) WHERE {
+    SELECT ?game ?name ?description (MIN(?release) AS ?released)
+      (GROUP_CONCAT(DISTINCT STR(?genreName); SEPARATOR="|") AS ?genres) WHERE {
       {
         SELECT DISTINCT ?game ?name WHERE {
           VALUES ?platform {${ids.map(id=>"wd:"+id).join(" ")}}
@@ -37,6 +38,7 @@ function cataloguePage(ids:string[], cursor:string):Result[] {
       }
       OPTIONAL { ?game schema:description ?description . FILTER(LANG(?description) = "en") }
       OPTIONAL { ?game wdt:P577 ?release . }
+      OPTIONAL { ?game wdt:P136/rdfs:label ?genreName . FILTER(LANG(?genreName) = "en") }
     } GROUP BY ?game ?name ?description ORDER BY STR(?game)`;
   const response = ether.http.fetch({
     method:"POST", url:"https://query.wikidata.org/sparql",
@@ -68,12 +70,13 @@ function wikidataPage(body:any, settings:Record<string,unknown>) {
   const items = titles.map(({id,title,row},index) => {
     const enrichment = preferred[index];
     const year = Number(row.released?.value?.match(/^([1-9][0-9]{3})-/)?.[1]);
+    const genres = (row.genres?.value || "").split("|").filter(Boolean).slice(0,20);
     return {
       id:`wikidata-${system.id}-${id}`,level:"game",parentId:folder.id,title,
       year:Number.isInteger(year) ? year : enrichment?.year,
       summary:enrichment?.summary || row.description?.value?.slice(0,4000),
       art:gameArtwork(enrichment?.art,system),
-      fields:{...enrichment?.fields,system:system.label,source:"Wikidata",
+      fields:{genre:genres,...enrichment?.fields,system:system.label,source:"Wikidata",catalogueSource:"wikidata",
         availability:ether.kv.get("indexed/availability/"+`wikidata-${system.id}-${id}`) || "Checked when you play"},
       hints:{system:system.id,source:"indexed",discoveryId:id},
     };
@@ -93,7 +96,8 @@ function wikidataPage(body:any, settings:Record<string,unknown>) {
   return {continueInMs:1000,continuation:step,progress:`Imported ${step.added} discovery entries through ${system.label}.`};
 }
 
-const services = ["homebrew-hub","nesdev","wikidata"];
+const services = ["wikidata","homebrew-hub","nesdev"];
+const membershipCursor = "catalogue/sources/v1";
 const requestedKey = "discovery/requested";
 export const catalogueJobPath = "/ether/job/discovery";
 const refreshAfter = 7*24*60*60*1000;
@@ -113,7 +117,7 @@ function pending(settings:Record<string,unknown>) {
 export function requestCatalogue() {
   if (!ether.kv.get(requestedKey)) ether.kv.put(requestedKey,"1");
   const settings = ether.settings.get();
-  const loading = pending(settings).length > 0;
+  const loading = ether.kv.get(membershipCursor) !== "done" || pending(settings).length > 0;
   const failed = services.some(key=>serviceEnabled(settings,key,true) &&
     serviceStatus(key).health === "error" && !serviceStatus(key).lastSync);
   return {loading, failed, job:loading ? catalogueJobPath : undefined,
@@ -121,14 +125,31 @@ export function requestCatalogue() {
 }
 
 export function scheduledCatalogue() {
-  if (!ether.kv.get(requestedKey) || !pending(ether.settings.get()).length) return {};
+  if (!ether.kv.get(requestedKey) ||
+      ether.kv.get(membershipCursor) === "done" && !pending(ether.settings.get()).length) return {};
   return {job:catalogueJobPath};
 }
 
+function recordExistingMembership(cursor:string) {
+  const page = ether.kinds.items("games",cursor,100);
+  const updated = (page.items || []).flatMap((item:any) => {
+    if (item.level !== "game" || item.fields?.catalogueSource) return [];
+    const catalogueSource = item.hints?.source === "indexed" ? "wikidata" :
+      item.hints?.source === "homebrew" ? (item.fields?.source === "NESdev" ? "nesdev" : "homebrew-hub") : "folders";
+    return [{...item,fields:{...item.fields,catalogueSource}}];
+  });
+  if (updated.length) ether.kinds.upsert("games",updated);
+  ether.kv.put(membershipCursor,page.nextCursor || "done");
+  return {continueInMs:100,progress:"Organizing existing catalogue titles…"};
+}
+
 export function discoveryJob() {
+  if (!ether.kv.get(requestedKey)) ether.kv.put(requestedKey,"1");
+  const cursor = ether.kv.get(membershipCursor);
+  if (cursor !== "done") return recordExistingMembership(cursor || "");
   const settings = ether.settings.get();
   const [service] = pending(settings);
-  if (!ether.kv.get(requestedKey) || !service) return {done:true};
+  if (!service) return {done:true};
   const now=Date.now();
   const cursorKey = "discovery/progress/"+service;
   let state;

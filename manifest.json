@@ -60,6 +60,7 @@
           "media": "video",
           "library": {
             "name": "Games",
+            "catalogueField": "catalogueSource",
             "experience": "watch",
             "tabs": [
               {
@@ -144,13 +145,22 @@
             {
               "key": "players",
               "type": "int",
-              "label": "Players"
+              "label": "Players",
+              "indexed": true
             },
             {
               "key": "genre",
               "type": "strings",
               "label": "Genre",
               "indexed": true
+            },
+            {
+              "key": "catalogueSource",
+              "type": "string",
+              "label": "Catalogue source",
+              "indexed": true,
+              "fact": false,
+              "rules": false
             },
             {
               "key": "availability",
@@ -221,6 +231,7 @@
         {
           "key": "wikidata",
           "role": "catalog",
+          "job": "/ether/job/discovery",
           "label": "Wikidata",
           "description": "Discover games for every supported system.",
           "logo": "assets/integrations/wikidata.png",
@@ -232,6 +243,7 @@
         {
           "key": "homebrew-hub",
           "role": "catalog",
+          "job": "/ether/job/discovery",
           "label": "Homebrew Hub",
           "description": "Browse licensed handheld homebrew games.",
           "logo": "assets/integrations/homebrew-hub.png",
@@ -243,6 +255,7 @@
         {
           "key": "nesdev",
           "role": "catalog",
+          "job": "/ether/job/discovery",
           "label": "NESdev",
           "description": "Browse licensed NES homebrew.",
           "logo": "assets/integrations/nesdev.png",

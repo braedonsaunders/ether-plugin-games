@@ -15,7 +15,8 @@ test("discovery covers every supported system and only opens after a view", (t) 
   assert.deepEqual(Object.keys(platforms).sort(), systems.map((system)=>system.id).sort());
   const kv = new Map<string,string>();
   const requests:unknown[] = [];
-  const upserts:unknown[] = [];
+  const upserts:any[] = [];
+  const old = {id:"rom-existing",level:"game",title:"Existing folder item",hints:{sha1:"existing"}};
   let failing = false;
   const original = Object.getOwnPropertyDescriptor(globalThis,"ether");
   Object.defineProperty(globalThis,"ether",{configurable:true,value:{
@@ -28,14 +29,13 @@ test("discovery covers every supported system and only opens after a view", (t) 
         game:{value:"http://www.wikidata.org/entity/Q1234"},name:{value:"Fixture"},
       }]}})};
     }},
-    kinds:{upsert:(_kind:string,items:unknown[])=>upserts.push(...items)},
+    kinds:{items:()=>({items:[old]}),upsert:(_kind:string,items:unknown[])=>upserts.push(...items)},
   }});
   t.after(()=>{
     if (original) Object.defineProperty(globalThis,"ether",original);
     else Reflect.deleteProperty(globalThis,"ether");
   });
   assert.deepEqual(scheduledCatalogue(),{});
-  assert.deepEqual(discoveryJob(),{done:true});
   assert.equal(requests.length,0);
   const opening=requestCatalogue();
   assert.equal(opening.loading,true);
@@ -43,9 +43,13 @@ test("discovery covers every supported system and only opens after a view", (t) 
   assert.equal(requests.length,0);
   assert.deepEqual(scheduledCatalogue(),{job:catalogueJobPath});
   assert.ok(discoveryJob().continueInMs);
+  assert.equal(requests.length,0);
+  assert.deepEqual(upserts.shift(),{...old,fields:{catalogueSource:"folders"}});
+  assert.ok(discoveryJob().continueInMs);
   assert.equal(requests.length,1);
   assert.equal(upserts.length,2);
-  assert.equal((upserts[1] as {id:string}).id,"wikidata-nes-Q1234");
+  assert.equal(upserts[1].id,"wikidata-nes-Q1234");
+  assert.equal(upserts[1].fields.catalogueSource,"wikidata");
   assert.ok(discoveryJob().continueInMs);
   assert.match(String((requests[1] as {body:string}).body),/Q183259/);
 

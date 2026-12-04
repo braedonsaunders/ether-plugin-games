@@ -230,3 +230,13 @@ test("an indexer scene title may omit punctuation but still needs a verified pla
   assert.deepEqual(release?.release.fileSelector?.alternateTitles,["mario vs donkey kong miniland mayhem"]);
   assert.equal(selectFile([{path:"Mario vs. Donkey Kong.nds"}],"Mario vs. Donkey Kong: Mini-Land Mayhem!",nds),undefined);
 });
+
+test("the rc.64 GBA pack selects the logged regional member with its subtitle omitted", () => {
+  const file = "fgc-gba/roms/Donkey Kong Country 2 (USA, Australia).zip";
+  const member = "Donkey Kong Country 2 (USA, Australia).gba";
+  const gba = {...snes,id:"gba",label:"Game Boy Advance",extensions:["gba"]};
+  assert.deepEqual(selectFile([
+    {path:"fgc-gba/roms/Donkey Kong Country (USA).zip",members:[{path:"Donkey Kong Country (USA).gba"}]},
+    {path:file,members:[{path:member}]},
+  ],"Donkey Kong Country 2: Diddy's Kong Quest",gba), {file,member,filename:member});
+});

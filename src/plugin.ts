@@ -177,7 +177,6 @@ export function handle(req:any) {
     return reply({title:"$t:library",job:catalogue.job,nextRefreshSec:catalogue.nextRefreshSec,spec:{
       specVersion:1,layout:"detail",header:[{kind:"page-header",title:"$t:library",description:"$t:plays_from"}],
       body:[
-        {kind:"text",content:"$t:plays_from"},
         ...(catalogue.loading ? [{kind:"text",content:"$t:catalogue_loading"}] :
           catalogue.failed ? [{kind:"text",content:"$t:catalogue_unavailable"}] : []),
         {kind:"widget",widget:"ether.actionButton",props:{label:"$t:scan",action:"scan"}},

@@ -14,6 +14,9 @@ class LaunchResourceError extends Error {
 }
 
 const playRequired = () => new LaunchResourceError('play_required', 'Start playback to load this content.');
+const saveUnavailable = () => new LaunchResourceError('save_unavailable', 'Could not access the save slot. Try again.');
+const incompatibleSave = () => new LaunchResourceError('save_incompatible', 'This slot contains a save from a different game or runtime. Choose another slot.');
+
 
 const bytesEqual = (a, b) => a && b && a.length === b.length && a.every((byte, index) => byte === b[index]);
 
@@ -36,23 +39,43 @@ export class SaveSync {
     this.fetch = fetch;
   }
 
-  async #read(url) {
-    const response = await this.fetch(url, { credentials: 'omit', redirect: 'error' });
-    if (response.status === 404) return { bytes: null, revision: null };
-    if (!response.ok) throw new Error('Could not read the saved game');
+  async #request(url, options, ticketStatusURL) {
+    try {
+      return await this.fetch(url, { credentials: 'omit', redirect: 'error', ...options });
+    } catch (error) {
+      throw ticketStatusURL ? saveUnavailable() : error;
+    }
+  }
+
+  async #validateTicket(url) {
+    const response = await this.#request(url, {}, url);
+    if (response.status === 404) {
+      throw new LaunchResourceError('ticket_expired', 'The playback session expired. Reopen the player to access your saves.');
+    }
+    if (!response.ok) throw saveUnavailable();
+  }
+
+  async #read(url, ticketStatusURL) {
+    const response = await this.#request(url, {}, ticketStatusURL);
+    if (response.status === 404) {
+      if (ticketStatusURL) await this.#validateTicket(ticketStatusURL);
+      return { bytes: null, revision: null };
+    }
+    if (ticketStatusURL && response.status === 409) throw incompatibleSave();
+    if (!response.ok) throw ticketStatusURL ? saveUnavailable() : new Error('Could not read the saved game');
     const revision = response.headers.get('ETag');
-    if (!revision) throw new Error('Save revision is missing');
+    if (!revision) throw ticketStatusURL ? saveUnavailable() : new Error('Save revision is missing');
     return { bytes: new Uint8Array(await response.arrayBuffer()), revision };
   }
 
-  async read(key, url) {
-    const { bytes, revision } = await this.#read(url);
+  async read(key, url, ticketStatusURL) {
+    const { bytes, revision } = await this.#read(url, ticketStatusURL);
     this.#revisions.set(key, revision);
     this.#synced.set(key, bytes);
     return bytes;
   }
 
-  async write(key, url, bytes, { compatibility, overwrite = false } = {}) {
+  async write(key, url, bytes, { compatibility, overwrite = false, ticketStatusURL } = {}) {
     // A previously conflicted slot keeps the original pending copy until the viewer decides.
     const conflict = this.#conflicts.get(key);
     if (conflict && !overwrite) throw conflict;
@@ -60,27 +83,27 @@ export class SaveSync {
     if (!local || (!conflict && bytesEqual(local, this.#synced.get(key)))) return;
     this.#pending.set(key, local);
     const revision = conflict ? conflict.revision : this.#revisions.get(key);
-    const response = await this.fetch(url, {
+    const response = await this.#request(url, {
       method: 'PUT',
-      credentials: 'omit',
-      redirect: 'error',
       headers: {
         ...headers,
         ...(revision ? { 'If-Match': revision } : { 'If-None-Match': '*' }),
         ...(compatibility ? { 'X-Ether-State-Compatibility': compatibility } : {}),
       },
       body: local,
-    });
+    }, ticketStatusURL);
+    if (ticketStatusURL && response.status === 404) await this.#validateTicket(ticketStatusURL);
+    if (ticketStatusURL && response.status === 409) throw incompatibleSave();
     if (response.status === 412) {
       // Read the competing revision but never replace the local copy or retry without a decision.
-      const { revision } = await this.#read(url);
+      const { revision } = await this.#read(url, ticketStatusURL);
       const next = new SaveConflict(key, revision);
       this.#conflicts.set(key, next);
       throw next;
     }
-    if (response.status !== 204) throw new Error('Could not write the saved game');
+    if (response.status !== 204) throw ticketStatusURL ? saveUnavailable() : new Error('Could not write the saved game');
     const updated = response.headers.get('ETag');
-    if (!updated) throw new Error('Save acknowledgment has no revision');
+    if (!updated) throw ticketStatusURL ? saveUnavailable() : new Error('Save acknowledgment has no revision');
     this.#revisions.set(key, updated);
     this.#synced.set(key, local);
     this.#pending.delete(key);
@@ -547,10 +570,11 @@ function startBridge() {
         if (payload.actionId === 'save_state') {
           await saves.write('state:' + slot, slotUrl(slot), manager.getState(), {
             compatibility: launch.saves.compatibilityKey, overwrite,
+            ticketStatusURL: launch.saves.statesUrl,
           });
         } else if (payload.actionId === 'load_state') {
-          const state = await saves.read('state:' + slot, slotUrl(slot));
-          if (!state) throw new Error('The state slot is empty');
+          const state = await saves.read('state:' + slot, slotUrl(slot), launch.saves.statesUrl);
+          if (!state) throw new LaunchResourceError('save_slot_empty', 'This save slot is empty.');
           manager.loadState(state);
         } else {
           throw new Error('Unknown player action');

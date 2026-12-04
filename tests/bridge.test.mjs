@@ -60,6 +60,7 @@ async function player(t, framed, handleFetch, resume, prefetchOnly, loadROM = fa
     runtime: { playerUrl: 'https://ether.example/launch/player/', loaderUrl: 'https://ether.example/loader.js' },
     saves: {
       sramUrl: 'https://ether.example/sram',
+      statesUrl: 'https://ether.example/states',
       stateUrlTemplate: 'https://ether.example/states/{slot}',
       compatibilityKey: 'fixture', firstSlot: 1, lastSlot: 2,
     },
@@ -246,6 +247,36 @@ test('save conflict confirmation keeps the original local bytes', async t => {
   await settle();
   assert.equal(writes, 2);
   assert.deepEqual(outbound.slice(-1).map(event => [event.type, event.id]), [['ack', 'confirm']]);
+});
+
+test('manual saves distinguish an empty slot, stale ticket, and incompatible bytes', async t => {
+  let mode = 'empty';
+  const { outbound, requests, send, settle } = await player(t, false, (url, options) => {
+    if (url.endsWith('/sram') || mode === 'expired') return new Response(null, {status: 404});
+    if (url.endsWith('/states')) {
+      assert.notEqual(options.method, 'PUT');
+      return Response.json({states: []});
+    }
+    if (mode === 'incompatible') return new Response(null, {status: options.method === 'PUT' ? 412 : 409});
+    return new Response(null, {status: 404});
+  });
+  send({type: 'init', id: 'init', payload: {muted: true}});
+  await settle();
+  const invoke = async (actionId, code) => {
+    send({type: 'invoke', id: actionId, payload: {actionId, value: 2}});
+    await settle();
+    assert.equal(outbound.at(-1).nonce, nonce);
+    assert.equal(outbound.at(-1).id, actionId);
+    assert.equal(outbound.at(-1).payload.code, code);
+  };
+  await invoke('load_state', 'save_slot_empty');
+  mode = 'expired';
+  await invoke('load_state', 'ticket_expired');
+  await invoke('save_state', 'ticket_expired');
+  mode = 'incompatible';
+  await invoke('load_state', 'save_incompatible');
+  await invoke('save_state', 'save_incompatible');
+  assert.equal(requests.filter(([, options]) => options.method === 'PUT').length, 2);
 });
 
 test('a stalled relay reservation releases the command queue before the host timeout', async t => {

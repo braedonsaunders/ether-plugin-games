@@ -28,3 +28,10 @@ checkpoint with a runtime compatibility key before committing it. A
 compatible resume loads before the first visible frame. Incompatible
 states fall back to SRAM. Starting over retains the last committed state
 until the new session commits its first checkpoint.
+
+Manual save operations report `save_slot_empty` for an empty slot,
+`save_incompatible` for an incompatible state, and `save_unavailable`
+for other storage failures. When a scoped slot request returns 404, the
+player reads the scoped slot list to distinguish a missing slot from a
+stale launch ticket. A missing list returns `ticket_expired` and leaves
+renewal to the host. A competing slot revision still requires confirmation.

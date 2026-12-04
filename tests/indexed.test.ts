@@ -245,7 +245,10 @@ test("the observed SNES collection cannot become an alternate for NES", t=>{
   const nes = {...snes,id:"nes",label:"Nintendo Entertainment System",extensions:["nes"]};
   const original = Object.getOwnPropertyDescriptor(globalThis,"ether");
   Object.defineProperty(globalThis,"ether",{configurable:true,value:{
-    kv:{get:()=>null,put(){}},
+    kv:{get:()=>JSON.stringify({
+      filename:"Donkey Kong 3.nes", identity:"stale", selectionVersion:2,
+      release:{fileSelector:{title:"donkey kong 3"},torrentRef:"foreign"},
+    }),put(){}},
     sources:{resolve(request:any) {
       assert.equal(request.kind,"indexer_search");
       return {candidates:[

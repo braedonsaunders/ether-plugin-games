@@ -15,6 +15,7 @@ export type Selection = {
   release:{candidateRef?:string;fileSelector?:DeferredSelector;nzbRef?:string;torrentRef?:string;infoHash?:string;file?:string;member?:string;zipMemberExtension?:string;archiveMemberExtensions?:string[];fileCount?:number;maxBytes:number};
 };
 
+const deferredSelectionVersion = 3;
 const cartridgeLimit = 64 * 1024 * 1024;
 const discLimit = 768 * 1024 * 1024;
 const archiveExtensions = ["zip","7z","rar"];
@@ -192,7 +193,7 @@ function selectionKey(id:string):string {return "indexed/source/"+id;}
 export function cachedSelection(id:string, excluded = ""):Selection | undefined {
   try {
     const selected = JSON.parse(ether.kv.get(selectionKey(id)) || "null") as Selection | null;
-    if (!selected || selected.release.fileSelector && selected.selectionVersion !== 2) return undefined;
+    if (!selected || selected.release.fileSelector && selected.selectionVersion !== deferredSelectionVersion) return undefined;
     selected.release.candidateRef ||= candidateRef(selected.release);
     return selected.release.candidateRef !== excluded ? selected : undefined;
   } catch { return undefined; }
@@ -357,7 +358,7 @@ export function resolveIndexed(id:string,title:string,system:System,excluded = "
     }
   }
   if (deferred) {
-    const result = {...deferred,selectionVersion:2,identity:selectionIdentity(deferred.release)};
+    const result = {...deferred,selectionVersion:deferredSelectionVersion,identity:selectionIdentity(deferred.release)};
     ether.kv.put(selectionKey(id),JSON.stringify(result));
     logSource("Release selected",{title,reason:"deferred_file_match"});
     return result;

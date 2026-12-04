@@ -6,9 +6,13 @@ type SourceCandidate = {
   files?:ListedFile[]; usenetCheck?:{available:boolean;playbackFailed?:boolean};
 };
 
+type DeferredSelector = {title:string;extensions:string[];preferredTags:string[];excludedTags:string[]};
+const deferredPreferredTags = ["usa","world","europe","en"];
+const deferredExcludedTags = ["beta","proto","prototype","demo","trad","traduction","hack","trainer","bootleg","homebrew"];
+
 export type Selection = {
   filename:string; identity:string;
-  release:{nzbRef?:string;torrentRef?:string;infoHash?:string;file:string;member?:string;zipMemberExtension?:string;archiveMemberExtensions?:string[];fileCount?:number;maxBytes:number};
+  release:{fileSelector?:DeferredSelector;nzbRef?:string;torrentRef?:string;infoHash?:string;file?:string;member?:string;zipMemberExtension?:string;archiveMemberExtensions?:string[];fileCount?:number;maxBytes:number};
 };
 
 const cartridgeLimit = 64 * 1024 * 1024;
@@ -68,12 +72,7 @@ function matchesName(value:string,title:string,system:System,stripExtension:bool
   const expected = normalize(title);
   if (normalize(stem)===expected) return true;
   if (wrongEditions.test(value)) return false;
-  if (cleanName(value,system,stripExtension)===expected) return true;
-  const normalized = normalize(stem);
-  const suffix = normalized.startsWith(expected+" ") ? normalized.slice(expected.length+1) : "";
-  return !stripExtension && (consoleAliases[system.id] || []).some(alias =>
-    (" "+suffix+" ").includes(" "+normalize(alias)+" "),
-  );
+  return cleanName(value,system,stripExtension)===expected;
 }
 
 export function selectFile(files:ListedFile[],title:string,system:System) {
@@ -102,15 +101,6 @@ export function selectFile(files:ListedFile[],title:string,system:System) {
   return undefined;
 }
 
-export function selectSingleZIP(files:ListedFile[],title:string,system:System) {
-  const ext = system.extensions[0];
-  if (!ext) return undefined;
-  const archives = files.filter(file=>file.path && extension(file.path)==="zip" &&
-    !file.members?.length && matchesName(file.path,title,system,true));
-  if (archives.length !== 1) return undefined;
-  const file = archives[0].path;
-  return {file,filename:fileName(file).replace(/\.zip$/i,"."+ext),zipMemberExtension:ext};
-}
 
 function logSource(message:string, details:object) {
   ether.log?.("info",message+" "+JSON.stringify(details));
@@ -173,6 +163,8 @@ export function resolveIndexed(id:string,title:string,system:System):Selection |
   if (existing) return existing;
   const tried = new Set<string>();
   let matchingUncached = false;
+  let deferred:Omit<Selection,"identity"> | undefined;
+  let deferredRank = 0;
   const base = title.split(/[:：]/,1)[0].trim();
   const queries = [title,...(base!==title && base.length>=6 ? [base] : []),system.label+" No-Intro"];
   for (const query of queries) {
@@ -192,7 +184,7 @@ export function resolveIndexed(id:string,title:string,system:System):Selection |
       }
     }
     const hashes = [...new Set(likely.flatMap(candidate=>candidate.infoHash ? [candidate.infoHash] : []))].slice(0,16);
-    const cached = new Set<string>();
+    const cached = new Set<string>(likely.flatMap(candidate=>candidate.infoHash && candidate.cached ? [candidate.infoHash] : []));
     if (hashes.length) {
       try {
         for (const candidate of sources({kind:"debrid_check",infoHashes:hashes})) {
@@ -207,6 +199,23 @@ export function resolveIndexed(id:string,title:string,system:System):Selection |
     for (const candidate of likely.slice(0,3)) {
       const name = (candidate.title || "").slice(0,140);
       let stage = "nzb_request";
+      const exact = matchesName(name,title,system,false);
+      const maxBytes = ["ps1","pcecd","arcade","mame2003plus"].includes(system.id) ? discLimit : cartridgeLimit;
+      const hasTorrent = candidate.torrentRef || candidate.infoHash;
+      const canDefer = system.extensions.length && hasTorrent && (exact || looksLikePack(name,system));
+      const candidateRank = exact ? 2 : 1;
+      if (canDefer && candidateRank > deferredRank) {
+        deferredRank = candidateRank;
+        const fileSelector = {title:normalize(title),extensions:system.extensions,preferredTags:deferredPreferredTags,excludedTags:deferredExcludedTags};
+        deferred = {
+          filename:title+"."+system.extensions[0],
+          release:{torrentRef:candidate.torrentRef,infoHash:candidate.infoHash,fileSelector,maxBytes},
+        };
+      }
+      if (canDefer && !candidate.cached && !(candidate.infoHash && cached.has(candidate.infoHash))) {
+        logSource("Release listing deferred",{name,indexer:candidate.indexer,reason:"not_known_cached"});
+        continue;
+      }
       try {
         let nzbRef:string|undefined;
         if (candidate.nzbRef && !candidate.infoHash && !candidate.torrentRef) {
@@ -263,7 +272,7 @@ export function resolveIndexed(id:string,title:string,system:System):Selection |
         const {filename,...paths} = selected;
         const release = {
           ...(nzbRef ? {nzbRef} : {torrentRef:filed.torrentRef || candidate.torrentRef,infoHash:filed.infoHash || candidate.infoHash}),
-          ...paths,...(filed.fileCount && {fileCount:filed.fileCount}),maxBytes:["ps1","pcecd","arcade","mame2003plus"].includes(system.id) ? discLimit : cartridgeLimit,
+          ...paths,...(filed.fileCount && {fileCount:filed.fileCount}),maxBytes,
         };
         const found = {filename,identity:hashSelection(JSON.stringify(release)),release};
         ether.kv.put(selectionKey(id),JSON.stringify(found));
@@ -275,6 +284,12 @@ export function resolveIndexed(id:string,title:string,system:System):Selection |
         logSource("Release rejected",{name,indexer:candidate.indexer,stage,reason});
       }
     }
+  }
+  if (deferred) {
+    const result = {...deferred,identity:hashSelection(JSON.stringify(deferred.release))};
+    ether.kv.put(selectionKey(id),JSON.stringify(result));
+    logSource("Release selected",{title,reason:"deferred_file_match"});
+    return result;
   }
   if (matchingUncached) throw new IndexedReleaseUnavailable("A matching release was found, but debrid could not provide its files. Check your debrid service or try again later.");
   return undefined;

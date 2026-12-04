@@ -152,6 +152,9 @@ export async function readScopedContent(fetchAsset, url, method, responseType) {
     }
     const error = method === 'HEAD' ? {} : (await response.json().catch(() => ({})))?.error;
     if (response.status === 409 && (error?.code === 'play_required' || method === 'HEAD')) throw playRequired();
+    if (error?.code === 'no_matching_file') {
+      throw new LaunchResourceError('no_matching_file', 'No matching file was found in the release.');
+    }
     if (response.status === 507) {
       throw new LaunchResourceError('source_too_large', 'The selected file does not fit in the media cache budget.');
     }
@@ -334,6 +337,10 @@ function startBridge() {
       stylesheet.textContent = `
         .ejs_start_button { display: none !important; }
         .ejs_menu_bar, .ejs_virtualGamepad_open { display: none !important; }
+        .ejs_virtualGamepad_parent.ether-touch-controls {
+          display: block !important;
+          opacity: 1 !important;
+        }
         .ejs_canvas_parent { position: relative; }
         .ejs_canvas.ether-contained-canvas {
           position: absolute;
@@ -421,6 +428,9 @@ function startBridge() {
             emulator.gameManager.loadSaveFiles();
           }
           const reveal = () => {
+            // The pinned loader can hide this overlay after its desktop-UA
+            // resize probe, even when the document exposes touch events.
+            if (touch) emulator.virtualGamepad?.classList?.add('ether-touch-controls');
             containCanvas(emulator);
             display.style.visibility = '';
             if (muted || resumeState) emulator.setVolume(muted ? 0 : 0.5);

@@ -39,7 +39,7 @@ function harness(t:any) {
       assert(inJob,"source search must run in the job");
       calls.push(query.kind);
       if (noMatch) return {candidates:[]};
-      if (query.kind==="indexer_search") return {candidates:[{title:"Test title (USA)",torrentRef:"t1"}]};
+      if (query.kind==="indexer_search") return {candidates:[{title:"Test title (USA)",torrentRef:"t1",cached:true}]};
       return {candidates:[{torrentRef:"t1",files:[{path:"Test title (USA).gba"}]}]};
     }},
   }});

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {resolveIndexed, selectFile, selectSingleZIP} from "../src/indexed.ts";
+import {resolveIndexed, selectFile} from "../src/indexed.ts";
 import type {System} from "../src/systems.ts";
 
 const snes: System = {
@@ -54,15 +54,23 @@ test("a vetted Usenet selection requests the vault once and reuses the saved sel
   assert.deepEqual(calls,["indexer_search","nzb_request","usenet_check","release_files"]);
 });
 
-test("debrid can use an exact-title ZIP when the provider omits its internal listing", () => {
-  assert.deepEqual(selectSingleZIP([
-    {path:"Other Title.zip"}, {path:"A Game II.zip"}, {path:"A Game (USA).zip"},
-  ],"A Game",snes), {
-    file:"A Game (USA).zip",filename:"A Game (USA).sfc",zipMemberExtension:"sfc",
+test("an exact archive can use a bounded extension selector if listing is unavailable", t=>{
+  const original=Object.getOwnPropertyDescriptor(globalThis,"ether");
+  Object.defineProperty(globalThis,"ether",{configurable:true,value:{
+    kv:{get:()=>null,put(){}},
+    sources:{resolve(request:any) {
+      if (request.kind==="indexer_search") return {candidates:[{title:"A Game SNES",torrentRef:"opaque",cached:true}]};
+      if (request.archiveFile) throw new Error("archive listing unavailable");
+      return {candidates:[{files:[{path:"A Game (USA).zip"}]}]};
+    }},
+  }});
+  t.after(()=>{
+    if (original) Object.defineProperty(globalThis,"ether",original);
+    else Reflect.deleteProperty(globalThis,"ether");
   });
-  assert.equal(selectSingleZIP([
-    {path:"A Game (Europe).zip"}, {path:"A Game (USA).zip"},
-  ],"A Game",snes),undefined);
+  const result=resolveIndexed("title","A Game",snes);
+  assert.equal(result?.release.file,"A Game (USA).zip");
+  assert.deepEqual(result?.release.archiveMemberExtensions,["sfc","smc"]);
 });
 
 test("source fallback searches a platform pack and selects one exact 7z member", t => {
@@ -77,7 +85,7 @@ test("source fallback searches a platform pack and selects one exact 7z member",
       if (request.kind==="indexer_search") return {
         indexers:[{indexer:"Fixture",status:"answered",results:request.query.includes("No-Intro") ? 1 : 0}],
         candidates:request.query.includes("No-Intro")
-          ? [{title:"Super Nintendo No-Intro ROM Set",indexer:"Fixture",torrentRef:"opaque"}] : [],
+          ? [{title:"Super Nintendo No-Intro ROM Set",indexer:"Fixture",torrentRef:"opaque",cached:true}] : [],
       };
       if (request.archiveFile) return {candidates:[{files:[
         {path:"Super Nintendo No-Intro.7z",members:[{path:"A Game II.sfc"},{path:"USA/A Game (USA).sfc"}]},
@@ -96,20 +104,23 @@ test("source fallback searches a platform pack and selects one exact 7z member",
   assert(messages.some(message=>message.includes('"count":1')));
 });
 
-test("an indexer title with a plain ROM extension is accepted, but an uncached magnet is explained", t => {
+test("an exact title defers unknown files until scoped Play bytes", t => {
   const original=Object.getOwnPropertyDescriptor(globalThis,"ether");
   Object.defineProperty(globalThis,"ether",{configurable:true,value:{
-    kv:{get:()=>null},
+    kv:{get:()=>null,put(){}},
     sources:{resolve(request:any) {
-      if (request.kind==="indexer_search") return {candidates:[
+      assert.equal(request.kind,"indexer_search");
+      return {candidates:[
         {title:"A Game (USA).sfc",torrentRef:"opaque",indexer:"Fixture"},
       ]};
-      throw new Error("release is not cached");
     }},
   }});
   t.after(()=>{
     if (original) Object.defineProperty(globalThis,"ether",original);
     else Reflect.deleteProperty(globalThis,"ether");
   });
-  assert.throws(()=>resolveIndexed("title","A Game",snes),/debrid could not provide its files/);
+  const selection = resolveIndexed("title","A Game",snes);
+  assert.equal(selection?.release.file,undefined);
+  assert.equal(selection?.release.fileSelector?.title,"a game");
+  assert.deepEqual(selection?.release.fileSelector?.extensions,["sfc","smc"]);
 });

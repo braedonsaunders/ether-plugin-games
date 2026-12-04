@@ -30,6 +30,7 @@ async function player(t, framed, handleFetch, resume, prefetchOnly, loadROM = fa
   };
   const canvasStyle = new Map();
   const canvasClass = new Set();
+  const touchClass = new Set();
   const emulator = {
     gameManager: manager,
     canvas: { width:160, height:144, style:{setProperty:(key, value) => canvasStyle.set(key, value)}, classList:{add:value => canvasClass.add(value)}, addEventListener() {} },
@@ -37,7 +38,7 @@ async function player(t, framed, handleFetch, resume, prefetchOnly, loadROM = fa
     Module: {AL:{currentCtx:{sources:[{gain:{context:{
       state:'suspended', resume: async () => { canAdvance = true; },
     }}}]}}},
-    virtualGamepad: {children: [{children: [shoulder]}]},
+    virtualGamepad: {classList:{add:value => touchClass.add(value)},children: [{children: [shoulder]}]},
     startGameError() {},
     downloadFile() { throw new Error("Expected the scoped ROM reader"); },
     startGame: () => window.EJS_onGameStart(),
@@ -129,7 +130,7 @@ async function player(t, framed, handleFetch, resume, prefetchOnly, loadROM = fa
   };
   const settle = () => new Promise(resolve => setImmediate(() => setImmediate(resolve)));
   return { outbound, inputs, requests, launch, send, settle, shoulder, styles, surface, restored, intervals, mounted,
-    loaderOptions: () => window.EJS_defaultOptions, canvasStyle, canvasClass,
+    loaderOptions: () => window.EJS_defaultOptions, canvasStyle, canvasClass, touchClass,
     startCount: () => starts, keyEvent: (type, event) => listeners.get(type)(event),
     setState: bytes => { state = bytes; } };
 }
@@ -389,6 +390,15 @@ test('a formerly warm release preserves a scoped play_required response', async 
   );
 });
 
+test('the player preserves no_matching_file from scoped content', async () => {
+  const { readScopedContent } = await import('../assets/player.mjs');
+  await assert.rejects(
+    readScopedContent(async () => Response.json({error:{code:'no_matching_file'}}, {status:409}),
+      'https://ether.example/launch/payload', 'GET', 'arraybuffer'),
+    { code:'no_matching_file', message:'No matching file was found in the release.' },
+  );
+});
+
 test('a stalled runtime cannot report a healthy start', async () => {
   const { waitForGameFrames } = await import('../assets/player.mjs');
   await assert.rejects(waitForGameFrames({getFrameNum: () => 4}, async () => {}), {code:'runtime_stalled'});
@@ -433,12 +443,13 @@ test('a stalled WebKit launch waits for trusted activation before arming saves',
 
 
 test('touch capability enables the touch pad even with a desktop user agent', async t => {
-  const { send, settle, loaderOptions, outbound, canvasStyle, canvasClass } =
+  const { send, settle, loaderOptions, outbound, canvasStyle, canvasClass, touchClass } =
     await player(t, true, undefined, undefined, false, false, false, 5);
   send({type: 'init', id: 'init', payload: {muted: true}});
   await settle();
   assert.equal(loaderOptions()['virtual-gamepad'], 'enabled');
   assert.equal(Number(canvasStyle.get('--ether-canvas-aspect')), 160 / 144);
   assert(canvasClass.has('ether-contained-canvas'));
+  assert(touchClass.has('ether-touch-controls'));
   assert(outbound.some(event => event.type === 'ready'));
 });

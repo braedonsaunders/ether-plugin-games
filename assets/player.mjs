@@ -158,21 +158,23 @@ export async function readScopedContent(fetchAsset, url, method, responseType) {
     if (response.status === 503) {
       throw new LaunchResourceError('preparing', 'The configured source is still preparing the release.');
     }
-    throw new LaunchResourceError('source_unavailable', 'The selected file could not be opened.');
+    throw new LaunchResourceError('source_unavailable', 'The selected release could not be opened. Try again or check your configured sources.');
   }
 }
 
 async function installCore(launch, emulator) {
   const folder = new URL('cores/', launch.runtime.dataUrl);
   const read = async (path) => {
-    const response = await fetch(new URL(path, folder), { credentials: 'omit', redirect: 'error' });
-    if (!response.ok) throw new Error('Could not load the game core');
+    const response = await fetch(new URL(path, folder), { credentials: 'omit', redirect: 'error' }).catch(() => null);
+    if (!response?.ok) throw new LaunchResourceError('core_unavailable', 'Could not load the game core from Ether. Try reopening the player.');
     return response;
   };
   const report = await read('reports/' + launch.core + '.json').then(response => response.json()).catch(() => ({}));
   const needsWebGL2 = emulator.requiresWebGL2(launch.core);
   if (emulator.requiresThreads(launch.core) || (needsWebGL2 && !emulator.supportsWebgl2)) {
-    throw new Error('The game core requires an unavailable browser feature');
+    throw new LaunchResourceError('unsupported_runtime', needsWebGL2 && !emulator.supportsWebgl2
+      ? 'This game requires WebGL 2. Try a browser or device with graphics acceleration enabled.'
+      : 'This game requires browser features unavailable in this player. Try another device.');
   }
   emulator.webgl2Enabled = emulator.supportsWebgl2 && (needsWebGL2 || report.options?.defaultWebGL2 === true);
   const variant = launch.core + (emulator.webgl2Enabled ? '' : '-legacy');

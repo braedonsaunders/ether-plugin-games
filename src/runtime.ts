@@ -1,6 +1,7 @@
 import {controller, systems} from "./systems";
 import {isHomebrewROM} from "./homebrew";
 import {cachedSelection,resolveIndexed} from "./indexed";
+import type {System} from "./systems";
 
 const version = "4.2.3";
 const digest = "07d451bc06fa3ad04ab30d9b94eb63ac34ad0babee52d60357b002bde8f3850b";
@@ -15,7 +16,11 @@ const kv = (key:string):any => JSON.parse(ether.kv.get(key) || "null");
 const save = (key:string,value:any) => ether.kv.put(key,JSON.stringify(value));
 
 function exists(ref:string) {
-  try { return !!ether.cache.stat(ref).size; } catch { return false; }
+  if (!ref) return false;
+  // A content-addressed blob only needs an ownership/existence check here.
+  // A digest stat on a viewer route can reject a large cached blob after a restart.
+  try { return ether.cache.read(ref,{offset:0,length:1}).size === 1; }
+  catch { return false; }
 }
 
 function extract(ref:string, entry:any) {
@@ -66,6 +71,9 @@ function prepareCore(req:any) {
       }
     }
     if (ready()) return {done:true};
+    // Hide a stale manifest before extraction so Play polls never wait on
+    // blob ownership checks for a core currently being repaired.
+    ether.kv.delete(key);
     if (!exists(archiveRef)) {
       const fetched = ether.http.fetchToCache({url:release,libraryKey,name:"emulatorjs-"+version+".7z",resume:true});
       if (fetched.blob !== archiveRef) return {failed:"EmulatorJS release checksum mismatch."};
@@ -158,6 +166,73 @@ function biosPath(root:string, relative:string, name:string) {
   return "";
 }
 
+const runtimeJobPath = "/ether/job/runtime";
+const retryFailureMs = 8_000;
+const firmwareLifetimeMs = 60_000;
+type BIOS = {name:string;required:boolean;path:string};
+type LaunchFailure = {at:number;code:string;message:string};
+
+function pendingLaunch() {
+  return {status:200,body:{pending:true,retryInMs:2000,job:runtimeJobPath}};
+}
+
+function failureKey(id:string) {return "launch/failure/"+id;}
+function launchFailure(id:string):LaunchFailure | undefined {
+  const failure = kv(failureKey(id)) as LaunchFailure | null;
+  return failure && Date.now()-failure.at < retryFailureMs ? failure : undefined;
+}
+
+function rememberFailure(id:string, code:string, message:string) {
+  if (id) save(failureKey(id),{at:Date.now(),code,message});
+}
+
+function firmwareKey(system:System) {return "launch/firmware/"+system.id;}
+function preparedFirmware(system:System):BIOS[] | undefined {
+  if (!system.bios?.length) return [];
+  const saved = kv(firmwareKey(system));
+  return saved && Date.now()-saved.at < firmwareLifetimeMs ? saved.bios : undefined;
+}
+
+function prepareFirmware(system:System):BIOS[] {
+  let roots:string[] = [];
+  try { roots = ether.folders.roots() || []; } catch { /* No folder grant. */ }
+  const bios = (system.bios || []).map(entry=>{
+    for (const root of roots) {
+      for (const directory of ["",...system.folders]) {
+        const path = biosPath(root,directory+"/game",entry.name);
+        if (path) return {...entry,path:root+"/"+path};
+      }
+    }
+    return {...entry,path:""};
+  });
+  save(firmwareKey(system),{at:Date.now(),bios});
+  return bios;
+}
+
+function prepareIndexed(req:any, system:System) {
+  const item = req.item;
+  const bios = preparedFirmware(system) ?? prepareFirmware(system);
+  if (bios.some(entry=>entry.required && !entry.path)) return {done:true};
+  if (cachedSelection(item.id)) return undefined;
+  let selection;
+  try {selection = resolveIndexed(item.id,item.title,system);}
+  catch {
+    rememberFailure(item.id,"source_unavailable","Could not search your configured indexers. Check Sources and try again.");
+    return {done:true};
+  }
+  const availability = selection ? "Matching release found" : "No matching release found";
+  if (item.fields?.availability !== availability) {
+    try {
+      ether.kv.put("indexed/availability/"+item.id,availability);
+      ether.kinds.upsert("games",[{...item,fields:{...item.fields,availability}}]);
+    } catch {}
+  }
+  if (!selection) {
+    rememberFailure(item.id,"source_unavailable","No matching release was found on your indexers and debrid.");
+    return {done:true};
+  }
+}
+
 function launchProblem(code:string,message:string) {
   return {status:409,body:{error:{code,message}}};
 }
@@ -170,42 +245,21 @@ export function resolve(req:any) {
   const indexed = hints?.source==="indexed";
   const prefetch = req.intent==="prefetch";
   if (!system || (!homebrew && !indexed && !hints.sha1)) return launchProblem("runtime_unavailable","The game runtime could not be started.");
-  let bios = (hints.bios || []) as Array<{name:string;required:boolean;path:string}>;
-  if (indexed && !prefetch && system.bios?.length) {
-    bios=system.bios.map(entry=>{
-      for (const root of ether.folders.roots()) {
-        for (const directory of ["",...system.folders]) {
-          const path=biosPath(root,directory+"/game",entry.name);
-          if (path) return {...entry,path:root+"/"+path};
-        }
-      }
-      return {...entry,path:""};
-    });
-  }
-  if (bios.some(entry => entry.required && !entry.path)) return launchProblem("bios_missing","Add the required system BIOS files to the game library and rescan.");
+  const prepared = indexed ? preparedFirmware(system) : undefined;
+  const bios = indexed ? prepared || [] : (hints.bios || []) as BIOS[];
+  const failure = prefetch ? undefined : launchFailure(req.item.id);
+  if (failure) return launchProblem(failure.code,failure.message);
+  if (bios.some(entry=>entry.required && !entry.path)) return launchProblem("bios_missing","Add the required system BIOS files to the game library and rescan.");
+  const selection = indexed ? cachedSelection(req.item.id) : undefined;
+  // The first Play puts directory inspection, source lookup and core extraction
+  // on the preparation job. Polls do no such work, even during cold extraction.
+  if (!prefetch && indexed && (!prepared || !selection)) return pendingLaunch();
   const shared = kv(sharedKey);
   const core = kv("runtime/"+version+"/"+system.core);
-  const romRef=homebrew ? ether.kv.get("homebrew/rom/"+req.item.id) : "";
-  const runtimeReady=assetsReady(shared) && assetsReady(core);
-  const homebrewReady=!homebrew || exists(romRef);
-  if (!prefetch && (!runtimeReady || !homebrewReady)) {
-    return {status:200,body:{pending:true,retryInMs:2000,job:"/ether/job/runtime"}};
-  }
-  let selection;
-  if (indexed) {
-    try {selection=prefetch ? cachedSelection(req.item.id) : resolveIndexed(req.item.id,req.item.title,system);}
-    catch {return launchProblem("source_unavailable","Could not search the configured sources.");}
-    if (!prefetch) {
-      const availability=selection ? "Matching release found" : "No matching release found";
-      if (req.item.fields?.availability!==availability) {
-        try {
-          ether.kv.put("indexed/availability/"+req.item.id,availability);
-          ether.kinds.upsert("games",[{...req.item,fields:{...req.item.fields,availability}}]);
-        } catch {}
-      }
-      if (!selection) return launchProblem("source_unavailable","No matching release was found on your indexers and debrid.");
-    }
-  }
+  const romRef = homebrew ? ether.kv.get("homebrew/rom/"+req.item.id) : "";
+  const runtimeReady = !!core && assetsReady(shared) && assetsReady(core);
+  const homebrewReady = !homebrew || exists(romRef);
+  if (!prefetch && (!runtimeReady || !homebrewReady)) return pendingLaunch();
   const controllerHints = controller(system);
   if (homebrew) controllerHints.players=hints.players===2?2:1;
   const compatibilityKey = version+":"+system.core+":"+
@@ -260,6 +314,19 @@ export function firmware(root:string,path:string, names:Array<{name:string;requi
 }
 
 export function runtimeJob(body:any) {
-  try {return {status:200,body:prepareCore(body)};}
-  catch {return {status:200,body:{failed:"EmulatorJS preparation failed. Check the network grant, cache quota and archive memory limit."}};}
+  const item = body.item;
+  const system = systems.find(entry=>entry.id===item?.hints?.system);
+  try {
+    if (body.intent !== "prefetch" && item?.hints?.source === "indexed" && system) {
+      const result = prepareIndexed(body,system);
+      if (result) return {status:200,body:result};
+    }
+    const result = prepareCore(body);
+    if (result.failed) rememberFailure(item?.id,"runtime_unavailable",result.failed);
+    return {status:200,body:result};
+  } catch {
+    const message = "Could not prepare the game runtime. Try again, or check Games permissions and the media cache.";
+    rememberFailure(item?.id,"runtime_unavailable",message);
+    return {status:200,body:{failed:message}};
+  }
 }

@@ -6,7 +6,7 @@ export function keepShortTouchPresses(overlay, manager) {
 
   function clear(target) {
     const press = presses.get(target);
-    clearTimeout(press?.timer);
+    if (press?.frameRequest !== undefined) cancelAnimationFrame(press.frameRequest);
     presses.delete(target);
     return press;
   }
@@ -35,16 +35,15 @@ export function keepShortTouchPresses(overlay, manager) {
     if (press.release) return;
     const eventTarget = event.target;
     press.release = () => eventTarget.dispatchEvent(event);
-    const deadline = performance.now() + 100;
     const wait = () => {
-      if (manager.getFrameNum() === press.frame && performance.now() < deadline) {
-        press.timer = setTimeout(wait, 8);
+      if (manager.getFrameNum() === press.frame) {
+        press.frameRequest = requestAnimationFrame(wait);
         return;
       }
       clear(target);
       press.release();
     };
-    press.timer = setTimeout(wait, 8);
+    press.frameRequest = requestAnimationFrame(wait);
   }, { capture: true, passive: false });
 
   return () => {

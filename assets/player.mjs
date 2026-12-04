@@ -809,7 +809,11 @@ function startBridge() {
   window.addEventListener('resize', layout.schedule);
   window.visualViewport?.addEventListener('resize', layout.schedule);
   window.visualViewport?.addEventListener('scroll', layout.schedule);
-  document.addEventListener?.('visibilitychange', () => { if (document.hidden) backgroundCheckpoint(); });
+  document.addEventListener?.('visibilitychange', () => {
+    if (!document.hidden) return;
+    releaseTouch?.();
+    backgroundCheckpoint();
+  });
   window.addEventListener('pagehide', () => { if (ready) void quickResume.pagehide(); });
 
   const hello = setInterval(() => send('hello'), 350);

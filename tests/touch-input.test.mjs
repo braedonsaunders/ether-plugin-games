@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { keepShortTouchPresses } from '../assets/touch-input.mjs';
 
+globalThis.requestAnimationFrame = callback => setTimeout(callback, 16);
+globalThis.cancelAnimationFrame = id => clearTimeout(id);
+
 function pad() {
   let frame = 10;
   const callbacks = new Map();
@@ -32,10 +35,10 @@ test('a short tap remains pressed until the core runs a frame', t => {
   const { touch, advance, releases } = pad();
   touch('touchstart');
   assert.equal(touch('touchend'), true);
-  t.mock.timers.tick(8);
+  for (let i = 0; i < 10; i++) t.mock.timers.tick(16);
   assert.equal(releases(), 0);
   advance();
-  t.mock.timers.tick(8);
+  t.mock.timers.tick(16);
   assert.equal(releases(), 1);
 });
 
@@ -49,6 +52,6 @@ test('a normal hold releases immediately, and pausing flushes a pending release'
   touch('touchstart');
   assert.equal(touch('touchend'), true);
   flush();
-  t.mock.timers.tick(8);
+  t.mock.timers.tick(16);
   assert.equal(releases(), 2);
 });

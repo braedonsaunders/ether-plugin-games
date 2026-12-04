@@ -375,6 +375,8 @@ function startBridge() {
           top: var(--ether-frame-y);
           width: var(--ether-frame-width);
           height: var(--ether-frame-height);
+          max-width: 100%;
+          max-height: 100%;
           transform: none;
         }
       `;
@@ -751,6 +753,8 @@ function startBridge() {
   window.addEventListener('keyup', onKey, true);
   window.addEventListener('blur', releaseKeyboard);
   window.addEventListener('resize', layout.schedule);
+  window.visualViewport?.addEventListener('resize', layout.schedule);
+  window.visualViewport?.addEventListener('scroll', layout.schedule);
   document.addEventListener?.('visibilitychange', () => { if (document.hidden) backgroundCheckpoint(); });
   window.addEventListener('pagehide', () => { if (ready) void quickResume.pagehide(); });
 

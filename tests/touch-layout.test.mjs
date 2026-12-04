@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { positionControls, reservedRects, touchControlLayout, touchRegions, placeTouchControls, portraitControls } from '../assets/touch-layout.mjs';
+import { positionControls, reservedRects, touchControlLayout, touchRegions, placeTouchControls, portraitControls, visibleTouchViewport } from '../assets/touch-layout.mjs';
 
 const viewport = {width: 730, height: 320};
 const menu = {x: 660, y: 0, width: 70, height: 54};
@@ -159,4 +159,19 @@ test('phone portrait pins shoulder and thumb controls to the same cluster and ce
   for (const [first,last] of [[select,start],[fast,slow]]) {
     assert.equal((first.x+last.x+last.width)/2,region.x+region.width/2);
   }
+});
+
+test('a wider Safari layout viewport cannot crop the Game Boy framebuffer or steal its control margins', () => {
+  const layoutViewport = {width:1048,height:1280};
+  const visualViewport = {width:1024,height:1280,offsetLeft:12,offsetTop:0};
+  const containingSurface = {left:0,top:0,right:1048,bottom:1280,width:1048,height:1280};
+  const visible = visibleTouchViewport(layoutViewport,visualViewport,containingSurface);
+  assert.deepEqual(visible,{x:12,y:0,width:1024,height:1280});
+  const layout = touchRegions(visible,160/144,[]);
+  assert.equal(layout.frame.x,12);
+  assert.equal(layout.frame.width,1000);
+  assert.equal(layout.frame.height,900);
+  assert(layout.frame.y+layout.frame.height<layout.overlay.y);
+  const [dpad] = placeTouchControls([{x:10,y:layout.overlay.y+40,width:125,height:125}],layout.regions,[]);
+  assert.equal(dpad.x+visible.x,36); // actual visible viewport starts at 12
 });

@@ -56,16 +56,16 @@
             "experience": "watch",
             "tabs": [
               {
-                "key": "platforms",
-                "label": "Platforms",
-                "kind": "library",
-                "level": "system"
-              },
-              {
                 "key": "games",
                 "label": "Games",
                 "kind": "library",
                 "level": "game"
+              },
+              {
+                "key": "platforms",
+                "label": "Platforms",
+                "kind": "library",
+                "level": "system"
               }
             ],
             "card": "landscape"

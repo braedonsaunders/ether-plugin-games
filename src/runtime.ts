@@ -238,7 +238,7 @@ function prepareIndexed(req:any, system:System) {
     } catch {}
   }
   if (!selection) {
-    if (previous) rememberFailure(item.id,"no_alternate_source","No other matching release was found on your indexers and debrid.",previous);
+    if (previous) rememberFailure(item.id,"no_alternate_source","No ready alternate source is available. If the original release is queued, it can finish after you go back.",previous);
     else rememberFailure(item.id,"source_unavailable","No matching release was found on your indexers and debrid.");
     return {done:true};
   }

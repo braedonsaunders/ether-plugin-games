@@ -442,6 +442,37 @@ test('a stalled WebKit launch waits for trusted activation before arming saves',
 });
 
 
+test('a restored WebKit state cannot report ready or checkpoint while its core is stalled', async t => {
+  t.mock.method(globalThis, 'setTimeout', callback => setImmediate(callback));
+  const resume = {
+    url: 'https://ether.example/resume', format: 'core', compatibilityKey: 'fixture', maxStateBytes: 32,
+  };
+  const saved = Uint8Array.of(37);
+  const {outbound, requests, send, settle, mounted, intervals, surface, restored, inputs} =
+    await player(t, true, url => {
+      if (url === resume.url) return Response.json(resume, {headers: {ETag: '"old"'}});
+      if (url === resume.url + '/state') return new Response(saved, {headers: {'Content-Length': 1}});
+      return new Response(null, {status:404});
+    }, resume, false, false, true, 5);
+  send({type:'init', id:'open', payload:{muted:true}});
+  for (let i=0; i<6 && outbound.at(-1).type!=='startRequired'; i++) await settle();
+  assert.equal(outbound.at(-1).type,'startRequired');
+  assert.deepEqual(restored,[{bytes:saved,visibility:'hidden'}]);
+  assert.equal(surface.style.visibility,'hidden');
+  assert.equal(intervals.size,0);
+  assert(!requests.some(([,options]) => options.method && options.method !== 'GET'));
+
+  const activate = mounted.find(node => node.textContent==='Continue');
+  assert(activate);
+  activate.events.get('click')({isTrusted:true});
+  for (let i=0; i<6 && outbound.at(-1).type!=='ready'; i++) await settle();
+  assert.equal(outbound.at(-1).type,'ready');
+  assert.equal(surface.style.visibility,'');
+  send({type:'controllerInput', payload:{slot:1,type:'standardButton',index:15,down:true}});
+  assert.deepEqual(inputs,[[0,7,1]]);
+  assert(intervals.has(15_000));
+});
+
 test('touch capability enables the touch pad even with a desktop user agent', async t => {
   const { send, settle, loaderOptions, outbound, canvasStyle, canvasClass, touchClass, mounted } =
     await player(t, true, undefined, undefined, false, false, false, 5);

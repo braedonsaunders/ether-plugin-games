@@ -483,45 +483,47 @@ function startBridge() {
             display.focus?.({ preventScroll: true });
             resolve(emulator);
           };
-          if (!resumeState) {
-            // Gambatte can signal start on WebKit before its first sustained
-            // frame sequence. Do not arm checkpoints for a stalled boot.
-            if (emulator.isSafari && launch.core === 'gambatte') {
-              waitForGameFrames(emulator.gameManager).then(reveal, error => {
-                if (!(error instanceof LaunchResourceError) || error.code !== 'runtime_stalled') { reject(error); return; }
-                // The embedder's Play gesture cannot activate this sandboxed
-                // document. Give WebKit a trusted gesture inside the player.
-                const activate = document.createElement('button');
-                activate.type = 'button';
-                activate.textContent = 'Continue';
-                activate.setAttribute('aria-label', 'Continue game in this player');
-                Object.assign(activate.style, {
-                  position: 'fixed', top: '50%', left: '50%', transform: 'translate(-50%, -50%)',
-                  zIndex: '40', padding: '12px 24px', borderRadius: '8px',
-                  border: '1px solid #fff', background: '#171717', color: '#fff',
-                  font: '600 16px system-ui, sans-serif', cursor: 'pointer',
-                });
-                activate.addEventListener('click', event => {
-                  if (!event.isTrusted || activate.disabled) return;
-                  activate.disabled = true;
-                  emulator.Module?.AL?.currentCtx?.sources?.forEach(source => {
-                    const context = source.gain?.context;
-                    if (context?.state === 'suspended') void context.resume().catch(() => {});
-                  });
-                  waitForGameFrames(emulator.gameManager).then(reveal, reject).finally(() => activate.remove());
-                });
-                document.body.append(activate);
-                send('startRequired');
-              });
-            } else {
-              reveal();
+          if (resumeState) {
+            try {
+              emulator.gameManager.loadState(resumeState);
+            } catch {
+              quickResume.incompatible();
             }
+          }
+          // On WebKit, Gambatte can stall even after drawing a restored state.
+          // Keep the saved checkpoint until the core can advance frames.
+          if (emulator.isSafari && launch.core === 'gambatte') {
+            waitForGameFrames(emulator.gameManager).then(reveal, error => {
+              if (!(error instanceof LaunchResourceError) || error.code !== 'runtime_stalled') { reject(error); return; }
+              // The embedder's Play gesture cannot activate this sandboxed
+              // document. Give WebKit a trusted gesture inside the player.
+              const activate = document.createElement('button');
+              activate.type = 'button';
+              activate.textContent = 'Continue';
+              activate.setAttribute('aria-label', 'Continue game in this player');
+              Object.assign(activate.style, {
+                position: 'fixed', top: '50%', left: '50%', transform: 'translate(-50%, -50%)',
+                zIndex: '40', padding: '12px 24px', borderRadius: '8px',
+                border: '1px solid #fff', background: '#171717', color: '#fff',
+                font: '600 16px system-ui, sans-serif', cursor: 'pointer',
+              });
+              activate.addEventListener('click', event => {
+                if (!event.isTrusted || activate.disabled) return;
+                activate.disabled = true;
+                emulator.Module?.AL?.currentCtx?.sources?.forEach(source => {
+                  const context = source.gain?.context;
+                  if (context?.state === 'suspended') void context.resume().catch(() => {});
+                });
+                waitForGameFrames(emulator.gameManager).then(reveal, reject).finally(() => activate.remove());
+              });
+              document.body.append(activate);
+              send('startRequired');
+            });
             return;
           }
-          try {
-            emulator.gameManager.loadState(resumeState);
-          } catch {
-            quickResume.incompatible();
+          if (!resumeState) {
+            reveal();
+            return;
           }
           // The start callback runs before the first presented frame. Give
           // the core a frame to draw restored pixels while still concealed.

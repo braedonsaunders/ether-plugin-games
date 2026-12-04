@@ -135,34 +135,56 @@ export async function waitForGameFrames(manager, wait = ms => new Promise(resolv
   throw new LaunchResourceError('runtime_stalled', 'The game stopped while starting.');
 }
 
-export async function readScopedContent(fetchAsset, url, method, responseType) {
-  const retryDeadline = performance.now() + 90_000;
-  for (;;) {
-    const response = await fetchAsset(url, { method, credentials: 'omit', redirect: 'error' });
-    if (response.ok) {
-      return {
-        data: method === 'HEAD' ? null : responseType === 'arraybuffer' ? await response.arrayBuffer() : await response.text(),
-        headers: { 'content-length': response.headers.get('Content-Length') },
-      };
+export async function readScopedContent(fetchAsset, url, method, responseType, downloading) {
+  const maxWait = 45_000;
+  const retryDeadline = performance.now() + maxWait;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), maxWait);
+  let notified = false;
+  try {
+    for (;;) {
+      const response = await fetchAsset(url, { method, credentials: 'omit', redirect: 'error', signal: controller.signal });
+      if (response.ok) {
+        return {
+          data: method === 'HEAD' ? null : responseType === 'arraybuffer' ? await response.arrayBuffer() : await response.text(),
+          headers: { 'content-length': response.headers.get('Content-Length') },
+        };
+      }
+      if (response.status === 503 && method === 'GET') {
+        if (!notified) {
+          downloading?.();
+          notified = true;
+        }
+        await response.body?.cancel();
+        const remaining = retryDeadline - performance.now();
+        if (remaining <= 0) break;
+        const delay = Math.min(5, Math.max(1, Number(response.headers.get('Retry-After')) || 3));
+        await new Promise(resolve => setTimeout(resolve, Math.min(remaining, delay * 1000)));
+        if (controller.signal.aborted) break;
+        continue;
+      }
+      const error = method === 'HEAD' ? {} : (await response.json().catch(() => ({})))?.error;
+      if (response.status === 409 && (error?.code === 'play_required' || method === 'HEAD')) throw playRequired();
+      if (error?.code === 'no_matching_file') {
+        throw new LaunchResourceError('no_matching_file', 'No matching file was found in the release.');
+      }
+      if (response.status === 507) {
+        throw new LaunchResourceError('source_too_large', 'The selected file does not fit in the media cache budget.');
+      }
+      if (response.status === 503) {
+        throw new LaunchResourceError('preparing', 'The configured source is still preparing the release.');
+      }
+      throw new LaunchResourceError('source_unavailable', 'The selected release could not be opened. Try again or check your configured sources.');
     }
-    if (response.status === 503 && performance.now() < retryDeadline) {
-      const delay = Math.min(10, Math.max(1, Number(response.headers.get('Retry-After')) || 3));
-      await new Promise(resolve => setTimeout(resolve, delay * 1000));
-      continue;
-    }
-    const error = method === 'HEAD' ? {} : (await response.json().catch(() => ({})))?.error;
-    if (response.status === 409 && (error?.code === 'play_required' || method === 'HEAD')) throw playRequired();
-    if (error?.code === 'no_matching_file') {
-      throw new LaunchResourceError('no_matching_file', 'No matching file was found in the release.');
-    }
-    if (response.status === 507) {
-      throw new LaunchResourceError('source_too_large', 'The selected file does not fit in the media cache budget.');
-    }
-    if (response.status === 503) {
-      throw new LaunchResourceError('preparing', 'The configured source is still preparing the release.');
-    }
-    throw new LaunchResourceError('source_unavailable', 'The selected release could not be opened. Try again or check your configured sources.');
+  } catch (error) {
+    if (!controller.signal.aborted) throw error;
+  } finally {
+    clearTimeout(timer);
   }
+  if (notified) {
+    throw new LaunchResourceError('source_download_timeout', 'The download is taking longer than expected. Retry or go back.');
+  }
+  throw new LaunchResourceError('source_timeout', 'The configured source took too long to respond. Retry or go back.');
 }
 
 async function installCore(launch, emulator) {
@@ -398,7 +420,9 @@ function startBridge() {
           if (download) emulator.downloadFile = async (url, progress, absolute, options) => {
             if (url !== launch.romUrl) return download(url, progress, absolute, options);
             try {
-              return await readScopedContent(fetchAsset, url, options.method, options.responseType);
+              return await readScopedContent(fetchAsset, url, options.method, options.responseType, () => {
+                send('startupProgress', undefined, { phase: 'downloading' });
+              });
             } catch (error) {
               reject(error);
               return -1;

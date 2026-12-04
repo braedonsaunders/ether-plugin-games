@@ -19,6 +19,9 @@ test("the release matcher accepts exact platform payloads and rejects ambiguous 
   ],"A Game",snes),undefined);
   assert.equal(selectFile([{path:"A Game (Beta).sfc"}],"A Game",snes),undefined);
   assert.equal(selectFile([{path:"A Game (Europe).sfc"},{path:"A Game (USA).sfc"}],"A Game",snes)?.filename,"A Game (USA).sfc");
+  assert.equal(selectFile([
+    {path:"A Game (USA, Australia).sfc"},{path:"A Game (Europe) (En,Fr,De).sfc"},
+  ],"A Game",snes)?.filename,"A Game (USA, Australia).sfc");
 });
 
 test("a vetted Usenet selection requests the vault once and reuses the saved selection", t => {
@@ -85,7 +88,7 @@ test("source fallback searches a platform pack and selects one exact 7z member",
       if (request.kind==="indexer_search") return {
         indexers:[{indexer:"Fixture",status:"answered",results:request.query.includes("No-Intro") ? 1 : 0}],
         candidates:request.query.includes("No-Intro")
-          ? [{title:"Super Nintendo No-Intro ROM Set",indexer:"Fixture",torrentRef:"opaque",cached:true}] : [],
+          ? [{title:"Super Nintendo NoIntro Collection",indexer:"Fixture",torrentRef:"opaque",cached:true}] : [],
       };
       if (request.archiveFile) return {candidates:[{files:[
         {path:"Super Nintendo No-Intro.7z",members:[{path:"A Game II.sfc"},{path:"USA/A Game (USA).sfc"}]},
@@ -123,4 +126,31 @@ test("an exact title defers unknown files until scoped Play bytes", t => {
   assert.equal(selection?.release.file,undefined);
   assert.equal(selection?.release.fileSelector?.title,"a game");
   assert.deepEqual(selection?.release.fileSelector?.extensions,["sfc","smc"]);
+});
+
+test("a known-cached pack beats an uncached standalone with the exact title", t=>{
+  const checked:string[]=[];
+  const original=Object.getOwnPropertyDescriptor(globalThis,"ether");
+  Object.defineProperty(globalThis,"ether",{configurable:true,value:{
+    kv:{get:()=>null,put(){}},
+    sources:{resolve(request:any) {
+      if (request.kind==="indexer_search") return {candidates:[
+        {title:"A Game",torrentRef:"uncached",infoHash:"u"},
+        {title:"Super Nintendo NoIntro Set",torrentRef:"cached",infoHash:"c"},
+      ]};
+      if (request.kind==="debrid_check") return {candidates:[{infoHash:"c",cached:true}]};
+      checked.push(request.candidate.torrentRef);
+      return {candidates:[{files:[
+        {path:"A Game (Europe).sfc"},{path:"A Game (USA, Australia).sfc"},
+      ]}]};
+    }},
+  }});
+  t.after(()=>{
+    if (original) Object.defineProperty(globalThis,"ether",original);
+    else Reflect.deleteProperty(globalThis,"ether");
+  });
+  const result=resolveIndexed("title","A Game",snes);
+  assert.equal(result?.release.torrentRef,"cached");
+  assert.equal(result?.filename,"A Game (USA, Australia).sfc");
+  assert.deepEqual(checked,["cached"]);
 });

@@ -19,7 +19,7 @@ const cartridgeLimit = 64 * 1024 * 1024;
 const discLimit = 768 * 1024 * 1024;
 const archiveExtensions = ["zip","7z","rar"];
 const wrongEditions = /\b(?:beta|proto(?:type)?|demo|trad(?:uction)?|hack|trainer|bootleg|homebrew)\b/i;
-const releaseTags = /\b(?:rom|roms|retail|verified|repack|proper|no[ .-]intro|redump|usa|europe|japan|world|eng|english|rev[ .-]?[a-z0-9]+)\b/gi;
+const releaseTags = /\b(?:rom|roms|retail|verified|repack|proper|no[ .-]?intro|redump|usa|europe|japan|world|eng|english|rev[ .-]?[a-z0-9]+)\b/gi;
 
 const consoleAliases:Record<string,string[]> = {
   nes:["nes","famicom","nintendo entertainment system"],
@@ -75,6 +75,14 @@ function matchesName(value:string,title:string,system:System,stripExtension:bool
   return cleanName(value,system,stripExtension)===expected;
 }
 
+function regionRank(filename:string) {
+  const tags = Array.from(filename.matchAll(/\(([^()]*)\)/g)).flatMap(([,group])=>group.split(",").map(normalize));
+  for (const [index,region] of deferredPreferredTags.entries()) {
+    if (tags.includes(region)) return deferredPreferredTags.length-index;
+  }
+  return 0;
+}
+
 export function selectFile(files:ListedFile[],title:string,system:System) {
   const matches:Array<{file:string; member?:string; filename:string}> = [];
   const acceptable = system.extensions.length ? system.extensions : ["zip"];
@@ -92,13 +100,8 @@ export function selectFile(files:ListedFile[],title:string,system:System) {
     matches.splice(0,matches.length,...matches.filter(match=>extension(match.filename)!=="iso"));
   }
   if (matches.length <= 1) return matches[0];
-  const preferred = matches.filter(match=>/\((?:USA|World)\)/i.test(match.filename));
-  if (preferred.length === 1) return preferred[0];
-  if (preferred.length > 1) {
-    const usa = preferred.filter(match=>/\(USA\)/i.test(match.filename));
-    if (usa.length === 1) return usa[0];
-  }
-  return undefined;
+  matches.sort((left,right)=>regionRank(right.filename)-regionRank(left.filename));
+  return regionRank(matches[0].filename) > regionRank(matches[1].filename) ? matches[0] : undefined;
 }
 
 
@@ -130,7 +133,7 @@ function directSearch(query:string) {
 function looksLikePack(name:string, system:System) {
   const words = " "+normalize(name)+" ";
   const aliases = [system.label, ...(consoleAliases[system.id] || [])];
-  return /\b(?:no[ .-]intro|redump|rom[ .-]*set|complete[ .-]*(?:set|collection)|full[ .-]*(?:set|collection))\b/i.test(name) &&
+  return /\b(?:no[ .-]?intro|redump|rom[ .-]*set|complete[ .-]*(?:set|collection)|full[ .-]*(?:set|collection))\b/i.test(name) &&
     aliases.some(alias=>words.includes(" "+normalize(alias)+" "));
 }
 
@@ -192,9 +195,9 @@ export function resolveIndexed(id:string,title:string,system:System):Selection |
         }
       } catch {}
     }
-    const rank = (candidate:SourceCandidate) =>
-      (matchesName(candidate.title||"",title,system,false) ? 2 : 0) +
-      (candidate.infoHash && cached.has(candidate.infoHash) ? 1 : 0);
+    const knownCached = (candidate:SourceCandidate) => candidate.cached || !!candidate.infoHash && cached.has(candidate.infoHash);
+    const rank = (candidate:SourceCandidate) => (knownCached(candidate) ? 4 : 0) +
+      (matchesName(candidate.title||"",title,system,false) ? 2 : 0);
     likely.sort((a,b)=>rank(b)-rank(a));
     for (const candidate of likely.slice(0,3)) {
       const name = (candidate.title || "").slice(0,140);
@@ -212,7 +215,7 @@ export function resolveIndexed(id:string,title:string,system:System):Selection |
           release:{torrentRef:candidate.torrentRef,infoHash:candidate.infoHash,fileSelector,maxBytes},
         };
       }
-      if (canDefer && !candidate.cached && !(candidate.infoHash && cached.has(candidate.infoHash))) {
+      if (canDefer && !knownCached(candidate)) {
         logSource("Release listing deferred",{name,indexer:candidate.indexer,reason:"not_known_cached"});
         continue;
       }
@@ -244,7 +247,8 @@ export function resolveIndexed(id:string,title:string,system:System):Selection |
         // A set that cannot be listed never falls back to unpacking an arbitrary member.
         if (!selected && !nzbRef && system.extensions.length) {
           const relevant = archives.filter(file=>matchesName(file.path,title,system,true) ||
-            looksLikePack(file.path,system) || archives.length===1);
+            looksLikePack(file.path,system) || archives.length===1)
+            .sort((left,right)=>regionRank(right.path)-regionRank(left.path));
           const listed:ListedFile[] = [];
           for (const file of relevant.slice(0,3)) {
             try {

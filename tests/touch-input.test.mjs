@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { keepShortTouchPresses } from '../assets/touch-input.mjs';
+
+function pad() {
+  let frame = 10;
+  const callbacks = new Map();
+  const overlay = { addEventListener: (type, callback) => callbacks.set(type, callback) };
+  const flush = keepShortTouchPresses(overlay, { getFrameNum: () => frame });
+  let releases = 0;
+  const target = {
+    closest: () => target,
+    dispatchEvent: event => {
+      callbacks.get(event.type)({ ...event, isTrusted: false });
+      releases++;
+    },
+  };
+  function touch(type) {
+    let stopped = false;
+    callbacks.get(type)({
+      type, target, isTrusted: true, preventDefault() {},
+      stopImmediatePropagation() { stopped = true; },
+    });
+    if (!stopped && type === 'touchend') releases++;
+    return stopped;
+  }
+  return { touch, flush, advance: () => frame++, releases: () => releases };
+}
+
+test('a short tap remains pressed until the core runs a frame', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { touch, advance, releases } = pad();
+  touch('touchstart');
+  assert.equal(touch('touchend'), true);
+  t.mock.timers.tick(8);
+  assert.equal(releases(), 0);
+  advance();
+  t.mock.timers.tick(8);
+  assert.equal(releases(), 1);
+});
+
+test('a normal hold releases immediately, and pausing flushes a pending release', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { touch, flush, advance, releases } = pad();
+  touch('touchstart');
+  advance();
+  assert.equal(touch('touchend'), false);
+  assert.equal(releases(), 1);
+  touch('touchstart');
+  assert.equal(touch('touchend'), true);
+  flush();
+  t.mock.timers.tick(8);
+  assert.equal(releases(), 2);
+});

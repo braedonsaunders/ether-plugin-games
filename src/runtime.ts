@@ -316,7 +316,7 @@ export function resolve(req:any) {
     {id:"save_state",label:"Save state",successLabel:"State saved",parameter},
     {id:"load_state",label:"Load state",successLabel:"State loaded",parameter},
   ];
-  return {status:200,body:{launch:{descriptor,companion,menuActions,prefetchOnly:prefetch&&!mountable,resume:mountable?resume:undefined,script:"assets/player.mjs",modules:{"controller.mjs":"assets/controller.mjs","touch-layout.mjs":"assets/touch-layout.mjs","quick-resume.mjs":"assets/quick-resume.mjs"},padDir:"assets/pad",controller:controllerHints,resources,storage:[
+  return {status:200,body:{launch:{descriptor,companion,menuActions,prefetchOnly:prefetch&&!mountable,resume:mountable?resume:undefined,script:"assets/player.mjs",modules:{"controller.mjs":"assets/controller.mjs","touch-layout.mjs":"assets/touch-layout.mjs","touch-input.mjs":"assets/touch-input.mjs","quick-resume.mjs":"assets/quick-resume.mjs"},padDir:"assets/pad",controller:controllerHints,resources,storage:[
     {path:"sram",slots:0,maxBytes:limits.sram},
     {path:"states",slots:limits.slots,maxBytes:limits.state,compatibility:compatibilityKey},
   ]}}};

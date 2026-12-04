@@ -1,5 +1,6 @@
 import { attachControllers } from './controller.mjs';
 import { touchControlLayout } from './touch-layout.mjs';
+import { keepShortTouchPresses } from './touch-input.mjs';
 import { QuickResume, checkpointThumbnail } from './quick-resume.mjs';
 
 // Ether serves this module inside the scoped Games player document.
@@ -296,6 +297,7 @@ function startBridge() {
   let nonce;
   let ready = false;
   let paused = false;
+  let releaseTouch;
   let timer;
   let checkpointTimer;
   let expiryTimer;
@@ -496,7 +498,10 @@ function startBridge() {
           const reveal = () => {
             // The pinned loader can hide this overlay after its desktop-UA
             // resize probe, even when the document exposes touch events.
-            if (touch) emulator.virtualGamepad?.classList?.add('ether-touch-controls');
+            if (touch && emulator.virtualGamepad) {
+              emulator.virtualGamepad.classList.add('ether-touch-controls');
+              releaseTouch = keepShortTouchPresses(emulator.virtualGamepad, emulator.gameManager);
+            }
             containCanvas(emulator);
             display.style.visibility = '';
             if (muted || resumeState) emulator.setVolume(muted ? 0 : 0.5);
@@ -597,6 +602,7 @@ function startBridge() {
   }
 
   function pausePlayer(background) {
+    releaseTouch?.();
     physical({ type: 'reset' });
     if (background) controllers.close();
     emulator.pause();

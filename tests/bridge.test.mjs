@@ -43,7 +43,7 @@ async function player(t, framed, handleFetch, resume, prefetchOnly, loadROM = fa
     isSafari,
     Module: {AL:{currentCtx: webKitCore === 'gambatte'
       ? {sources:[{gain:{context:audioContext}}]} : {audioCtx:audioContext, sources:[]}}},
-    virtualGamepad: {style:{setProperty() {}},classList:{add:value => touchClass.add(value)},children: [{children: [shoulder]}]},
+    virtualGamepad: {addEventListener() {},style:{setProperty() {}},classList:{add:value => touchClass.add(value)},children: [{children: [shoulder]}]},
     startGameError() {},
     downloadFile() { throw new Error("Expected the scoped ROM reader"); },
     startGame: () => window.EJS_onGameStart(),

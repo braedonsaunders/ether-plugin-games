@@ -137,25 +137,26 @@ export async function waitForGameFrames(manager, wait = ms => new Promise(resolv
 
 export async function readScopedContent(fetchAsset, url, method, responseType, downloading) {
   const maxWait = 45_000;
-  const retryDeadline = performance.now() + maxWait;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), maxWait);
-  let notified = false;
+  let retryDeadline = 0;
+  let timer;
   try {
     for (;;) {
       const response = await fetchAsset(url, { method, credentials: 'omit', redirect: 'error', signal: controller.signal });
       if (response.ok) {
+        clearTimeout(timer); // bytes are flowing, so preparation is over
         return {
           data: method === 'HEAD' ? null : responseType === 'arraybuffer' ? await response.arrayBuffer() : await response.text(),
           headers: { 'content-length': response.headers.get('Content-Length') },
         };
       }
       if (response.status === 503 && method === 'GET') {
-        if (!notified) {
+        if (!retryDeadline) {
+          retryDeadline = performance.now() + maxWait;
+          timer = setTimeout(() => controller.abort(), maxWait);
           downloading?.();
-          notified = true;
         }
-        await response.body?.cancel();
+        await response.body?.cancel().catch(() => {});
         const remaining = retryDeadline - performance.now();
         if (remaining <= 0) break;
         const delay = Math.min(5, Math.max(1, Number(response.headers.get('Retry-After')) || 3));
@@ -181,10 +182,7 @@ export async function readScopedContent(fetchAsset, url, method, responseType, d
   } finally {
     clearTimeout(timer);
   }
-  if (notified) {
-    throw new LaunchResourceError('source_download_timeout', 'The download is taking longer than expected. Retry or go back.');
-  }
-  throw new LaunchResourceError('source_timeout', 'The configured source took too long to respond. Retry or go back.');
+  throw new LaunchResourceError('source_download_timeout', 'The download is taking longer than expected. Retry or go back.');
 }
 
 async function installCore(launch, emulator) {

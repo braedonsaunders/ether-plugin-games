@@ -471,3 +471,40 @@ test('scoped preparation reports downloading before content becomes available', 
   assert.equal(notices,1);
   assert.equal(requests,2);
 });
+
+test('preparation waits are bounded but a successful transfer keeps flowing', async t => {
+  const { readScopedContent } = await import('../assets/player.mjs');
+  t.mock.timers.enable({apis:['setTimeout']});
+  const nextTurn = () => new Promise(resolve=>setImmediate(resolve));
+  const url = 'https://ether.example/launch/payload';
+  const prepare = () => new Response(null,{status:503,headers:{'Retry-After':'1'}});
+  let stream;
+  let activeSignal;
+  let attempts = 0;
+  const answer = readScopedContent(async (_, {signal}) => {
+    if (++attempts === 1) return prepare();
+    activeSignal = signal;
+    return new Response(new ReadableStream({ start(controller) { stream = controller; } }));
+  }, url, 'GET', 'text');
+  await nextTurn();
+  t.mock.timers.tick(1000);
+  await nextTurn();
+  assert(stream);
+  t.mock.timers.tick(45_000);
+  assert.equal(activeSignal.aborted,false);
+  stream.enqueue(new TextEncoder().encode('payload'));
+  stream.close();
+  assert.equal((await answer).data,'payload');
+
+  attempts = 0;
+  const stalled = readScopedContent(async (_, {signal}) => {
+    if (++attempts === 1) return prepare();
+    return new Promise((_, reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}));
+  }, url, 'GET', 'text');
+  const timeout = assert.rejects(stalled,{code:'source_download_timeout'});
+  await nextTurn();
+  t.mock.timers.tick(1000);
+  await nextTurn();
+  t.mock.timers.tick(44_000);
+  await timeout;
+});

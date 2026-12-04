@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { positionControls, reservedRects, touchControlLayout, touchRegions, placeTouchControls } from '../assets/touch-layout.mjs';
+import { positionControls, reservedRects, touchControlLayout, touchRegions, placeTouchControls, portraitControls } from '../assets/touch-layout.mjs';
 
 const viewport = {width: 730, height: 320};
 const menu = {x: 660, y: 0, width: 70, height: 54};
@@ -58,7 +58,11 @@ test('replacement layout and clearing both restore stock control styles', t => {
       return {left:shoulder.x,top:shoulder.y,width:shoulder.width,height:shoulder.height};
     },
   };
-  const emulator = {virtualGamepad:{children:[{children:[node]}]}};
+  const wrapper = {querySelector(selector) {
+    assert.equal(selector,'.ejs_dpad_main');
+    return node;
+  }};
+  const emulator = {virtualGamepad:{children:[{children:[wrapper]}]}};
   const layout = touchControlLayout(()=>emulator,()=>null);
   layout.update([menu]);
   frames.shift()();
@@ -114,5 +118,45 @@ test('short landscape confines every virtual input to the two side gutters', () 
   for (const control of placed) {
     assert(layout.regions.some(region=>control.x>=region.x && control.x+control.width<=region.x+region.width));
     assert(![layout.frame,...safe].some(area=>overlaps(area,control)));
+  }
+});
+
+test('phone portrait pins shoulder and thumb controls to the same cluster and centers two auxiliary rows', () => {
+  const viewport = {width:390,height:844};
+  const safe = [
+    {x:0,y:0,width:390,height:47},
+    {x:0,y:809,width:390,height:35},
+    {x:0,y:0,width:6,height:844},
+    {x:386,y:0,width:4,height:844},
+  ];
+  const layout = touchRegions(viewport,240/160,safe);
+  const [region] = layout.regions;
+  assert(Math.abs(region.y-layout.frame.y-layout.frame.height-14) < 1e-6);
+  assert(Math.abs((layout.frame.y-47)-(809-region.y-region.height)) < 1e-6);
+  const controls = [
+    {id:'l',group:'left',shoulder:true,rect:{x:12,y:550,width:50,height:31}},
+    {id:'r',group:'right',shoulder:true,rect:{x:330,y:550,width:50,height:31}},
+    {id:'dpad',group:'left',rect:{x:10,y:640,width:125,height:125}},
+    {id:'a',group:'right',rect:{x:337,y:680,width:50,height:50}},
+    {id:'b',group:'right',rect:{x:265,y:710,width:50,height:50}},
+    ...['speed_fast','select','start','speed_slow'].map((id,i)=>({
+      id,group:'center',rect:{x:80+55*i,y:766,width:50,height:31},
+    })),
+  ];
+  const targets = portraitControls(controls,region);
+  const placed = placeTouchControls(targets,layout.regions,safe);
+  assert.deepEqual(placed.map(rect=>Object.values(rect).map(Math.round)),targets.map(rect=>Object.values(rect).map(Math.round)));
+  const [l,r,pad,a,b,fast,select,start,slow] = placed;
+  assert(Math.abs((pad.y-l.y)-(Math.min(a.y,b.y)-r.y)) < 1e-6);
+  assert(Math.abs(pad.y-l.y-l.height-12) < 1e-6);
+  assert.equal(pad.x,6+24);
+  assert.equal(a.x+a.width,390-4-24);
+  assert.equal(select.y,start.y);
+  assert.equal(fast.y,slow.y);
+  assert.equal(start.x-select.x-select.width,14);
+  assert.equal(slow.x-fast.x-fast.width,14);
+  assert.equal(fast.y-start.y-start.height,10);
+  for (const [first,last] of [[select,start],[fast,slow]]) {
+    assert.equal((first.x+last.x+last.width)/2,region.x+region.width/2);
   }
 });

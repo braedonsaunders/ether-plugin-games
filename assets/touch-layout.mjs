@@ -222,10 +222,13 @@ export function touchControlLayout(getEmulator, getKeyboardHelp, getTouchAspect 
     if (help) nodes.push({node:help});
 
     const measured = nodes.flatMap(({node,group}) => {
-      const { left:x, top:y, width, height } = node.getBoundingClientRect();
+      // The runtime's directional wrapper has zero height. Moving the
+      // actual touch surface preserves its absolute containing block.
+      const target = node.querySelector?.(".ejs_dpad_main") ?? node;
+      const { left:x, top:y, width, height } = target.getBoundingClientRect();
       const id = Array.from(node.classList || []).find(name=>name.startsWith("b_"))?.slice(2);
       const shoulder = Boolean(id && /^(?:l|r)[12]?$/.test(id));
-      return width > 0 && height > 0 ? [{node,group,id,shoulder,rect:{x,y,width,height}}] : [];
+      return width > 0 && height > 0 ? [{node:target,group,id,shoulder,rect:{x,y,width,height}}] : [];
     });
     const controls = layout?.portrait ? portraitControls(measured,layout.overlay) : measured.map(({rect}) => rect);
     const positions = layout ? placeTouchControls(controls,layout.regions,reserved) : positionControls(controls,viewport,reserved);

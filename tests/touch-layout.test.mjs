@@ -58,7 +58,11 @@ test('replacement layout and clearing both restore stock control styles', t => {
       return {left:shoulder.x,top:shoulder.y,width:shoulder.width,height:shoulder.height};
     },
   };
-  const emulator = {virtualGamepad:{children:[{children:[node]}]}};
+  const wrapper = {querySelector(selector) {
+    assert.equal(selector,'.ejs_dpad_main');
+    return node;
+  }};
+  const emulator = {virtualGamepad:{children:[{children:[wrapper]}]}};
   const layout = touchControlLayout(()=>emulator,()=>null);
   layout.update([menu]);
   frames.shift()();

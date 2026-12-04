@@ -81,9 +81,12 @@ export function screenSource(path: string, body: {args?: Record<string, unknown>
     return source({items:systemItems(viewer),loading:preparation.loading,failed:preparation.failed},preparation);
   }
   if (route!=="system" && route!=="system-games") return;
-  const id = body?.args?.id;
-  if (typeof id!=="string" || !systems.some(system=>system.id===id)) {
-    return source(route==="system" ? {card:null} : {items:[],next:""});
+  const rawId = body?.args?.id;
+  const id = typeof rawId === "string" && /^[a-z0-9]{1,32}$/.test(rawId) ? rawId : "";
+  const supported = systems.some(system => system.id === id);
+  if (route==="system") console.log("Games system source", id || "(missing or invalid)", supported ? "project requested card" : "unknown system");
+  if (!supported) {
+    return source(route==="system" ? {card:null,missingSystem:!id} : {items:[],next:""});
   }
   const parentId = "platform-"+id;
   if (route==="system") {

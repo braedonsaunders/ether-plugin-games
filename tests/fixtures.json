@@ -97,6 +97,14 @@
       }
     },
     {
+      "name": "system screen distinguishes a missing route argument",
+      "method": "POST",
+      "path": "/ether/v1/screens/games/sources/system",
+      "body": {"args": {}},
+      "wantStatus": 200,
+      "wantFields": {"value": {"card": null, "missingSystem": true}}
+    },
+    {
       "name": "system screen rejects a nonexistent platform",
       "method": "POST",
       "path": "/ether/v1/screens/games/sources/system-games",

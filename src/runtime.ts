@@ -261,7 +261,11 @@ export function resolve(req:any) {
   const homebrewReady = !homebrew || exists(romRef);
   if (!prefetch && (!runtimeReady || !homebrewReady)) return pendingLaunch();
   const controllerHints = controller(system);
+  const titlePlayers = req.item.fields?.players;
   if (homebrew) controllerHints.players=hints.players===2?2:1;
+  else if (Number.isSafeInteger(titlePlayers) && titlePlayers > 0) {
+    controllerHints.players = Math.min(controllerHints.players, titlePlayers);
+  }
   const compatibilityKey = version+":"+system.core+":"+
     (indexed ? selection?.identity || "pending" : homebrew ? romRef?.slice(5) || "pending" : hints.sha1);
   const relative = selection?.filename || hints.relative || req.item.title;

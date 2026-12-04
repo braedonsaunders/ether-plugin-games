@@ -224,7 +224,7 @@
           "libraryKind": "games",
           "pages": {
             "index": "screens/games.json",
-            "system": "screens/system.json"
+            "system": ["screens/system.json", "screens/system-paged.json"]
           }
         }
       ],

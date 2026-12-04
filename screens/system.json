@@ -17,49 +17,72 @@
     "games": { "from": "plugin", "route": "system-games", "scope": "viewer", "args": { "id": "{param.system}", "after": "{param.after}" } }
   },
   "strings": {
-    "unavailable": "This game system is unavailable.",
+    "missingSystem": "Go back and select a game system again.",
+    "unavailable": "This system isn't available in your Games library.",
     "empty": "No games are available on this page.",
-    "next": "Next page",
-    "loading": "Loading catalogue…"
+    "next": "Next page"
   },
   "tokens": {
     "gutter": "max(28px, 4vw)",
     "edge": "color-mix(in srgb, $ui.ink 12%, transparent)"
   },
+  "templates": {
+    "loading-grid": {
+      "type": "grid",
+      "over": "env.range6",
+      "as": "slot",
+      "key": "{$index}",
+      "columns": { "default": 3, "small": 2, "wide": 5, "tv": 4 },
+      "gap": "18px",
+      "style": { "padding": "0px" },
+      "item": {
+        "type": "box",
+        "style": { "gap": "10px", "padding": "8px", "border-radius": "$ui.radiusCard", "background-color": "$ui.raised" },
+        "children": [
+          { "type": "use", "template": "vela:placeholder", "with": { "width": "100%", "height": "100px", "radius": "$ui.radiusCard" } },
+          { "type": "use", "template": "vela:placeholder", "with": { "width": "68%", "height": "14px", "radius": "4px" } }
+        ]
+      }
+    }
+  },
   "tree": {
     "type": "sections",
     "testId": "games-system-page",
-    "style": { "font-family": "$ui.font" },
+    "style": { "font-family": "$ui.font", "padding": "0px" },
     "children": [
+      {
+        "type": "box",
+        "style": { "height": "280px", "overflow": "hidden", "background-color": "$ui.page", "justify-content": "flex-end" },
+        "small": { "height": "182px" },
+        "children": [
+          {
+            "type": "image",
+            "src": "{src.platform.card.artwork.0.sizes.0.url}",
+            "alt": "",
+            "when": [{ "test": "src.platform.card.artwork.0.sizes.0.url" }],
+            "fade": true,
+            "style": { "position": "absolute", "inset": "0px", "width": "100%", "height": "100%", "object-fit": "cover" }
+          },
+          {
+            "type": "box",
+            "when": [{ "test": "src.platform.card.id" }],
+            "style": { "padding": "28px", "background-image": "linear-gradient(180deg, transparent, $ui.page)" },
+            "small": { "padding": "16px" },
+            "children": [
+              { "type": "text", "text": "{src.platform.card.name}", "style": { "color": "$ui.ink", "font-size": "32px", "font-weight": "750", "line-clamp": "2" }, "small": { "font-size": "24px" } }
+            ]
+          }
+        ]
+      },
       {
         "type": "box",
         "style": { "padding": "0 $gutter", "gap": "22px" },
         "small": { "padding": "0 18px" },
         "children": [
-          { "type": "text", "text": "{s:loading}", "when": [{ "test": "src.platform.loading" }, { "test": "src.games.items.0", "not": true }], "style": { "color": "$ui.inkQuiet", "font-size": "15px" } },
-          {
-            "type": "box",
-            "when": [{ "test": "src.platform.card.id" }],
-            "style": { "min-height": "200px", "max-height": "280px", "overflow": "hidden", "border-radius": "$ui.radiusPanel", "background-color": "$ui.raised", "justify-content": "flex-end" },
-            "small": { "min-height": "142px", "max-height": "182px" },
-            "children": [
-              {
-                "type": "image",
-                "src": "{src.platform.card.artwork.0.sizes.0.url}",
-                "alt": "",
-                "fade": true,
-                "style": { "position": "absolute", "inset": "0px", "width": "100%", "height": "100%", "object-fit": "cover" }
-              },
-              {
-                "type": "box",
-                "style": { "padding": "28px", "background-image": "linear-gradient(180deg, transparent, $ui.page)" },
-                "small": { "padding": "16px" },
-                "children": [
-                  { "type": "text", "text": "{src.platform.card.name}", "style": { "color": "$ui.ink", "font-size": "32px", "font-weight": "750", "line-clamp": "2" }, "small": { "font-size": "24px" } }
-                ]
-              }
-            ]
-          },
+          { "type": "use", "template": "loading-grid",
+            "when": [{ "test": "src.games.$pending" }, { "test": "src.games.items.0", "not": true }] },
+          { "type": "use", "template": "loading-grid",
+            "when": [{ "test": "src.platform.loading" }, { "test": "src.games.$pending", "not": true }, { "test": "src.games.items.0", "not": true }] },
           {
             "type": "grid",
             "over": "src.games.items",
@@ -111,8 +134,14 @@
           },
           {
             "type": "text",
+            "text": "{s:missingSystem}",
+            "when": [{ "test": "src.platform.missingSystem" }, { "test": "src.platform.$pending", "not": true }],
+            "style": { "color": "$ui.inkQuiet", "font-size": "15px" }
+          },
+          {
+            "type": "text",
             "text": "{s:unavailable}",
-            "when": [{ "test": "src.platform.card.id", "not": true }, { "test": "src.platform.$pending", "not": true }],
+            "when": [{ "test": "src.platform.card.id", "not": true }, { "test": "src.platform.$pending", "not": true }, { "test": "src.platform.missingSystem", "not": true }],
             "style": { "color": "$ui.inkQuiet", "font-size": "15px" }
           },
           {

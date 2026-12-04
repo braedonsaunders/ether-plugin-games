@@ -91,3 +91,21 @@ test("a failed job returns a viewer-facing source error instead of polling forev
     code:"source_unavailable",message:"No matching release was found on your indexers and debrid.",
   }}});
 });
+
+test("companion slots follow known title player counts and the controller port limit", t=>{
+  harness(t);
+  const folder = {clientLaunch:true,intent:"prefetch",titleId:"test",item:{
+    id:"fixture",title:"Test title",hints:{system:"nes",sha1:"digest"},
+  }};
+  function companion(players?:number, source?:string) {
+    return resolve({
+      ...folder,item:{...folder.item,fields:{players},hints:{...folder.item.hints,source}},
+    }).body.launch.companion;
+  }
+  assert.equal(companion(1),undefined);
+  assert.equal(companion(1,"indexed"),undefined);
+  assert.equal(companion(2,"indexed").lastSlot,2);
+  assert.equal(companion(3).firstSlot,2);
+  assert.equal(companion(6).lastSlot,4);
+  assert.equal(companion().lastSlot,4);
+});

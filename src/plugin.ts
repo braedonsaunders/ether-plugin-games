@@ -214,7 +214,7 @@ export function handle(req:any) {
   }
   if (req.path==="/ether/job/runtime") return runtimeJob(body);
   if (req.path===browsePath+"resolve") return resolve(body);
-  const screen=screenSource(req.path,body);
+  const screen=screenSource(req.path,body,req.headers);
   if (screen) return screen;
   return {status:404,body:{error:{code:"not_found",message:"Route not found."}}};
 }

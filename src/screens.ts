@@ -46,9 +46,32 @@ function systemGames(parentId: string, after: string) {
   return {items,next:cursor};
 }
 
-export function screenSource(path: string, body: {args?: Record<string, unknown>}) {
+function recentGames(viewerId: number, tab: unknown) {
+  const items: ReturnType<typeof itemCard>[] = [];
+  if (Number.isSafeInteger(viewerId) && viewerId > 0) {
+    try {
+      const history = ether.viewers.history(viewerId, 100, 0);
+      for (const entry of history ?? []) {
+        if (entry.kind !== "games" || entry.level !== "game" || typeof entry.id !== "string") continue;
+        items.push(itemCard(entry.id));
+        if (items.length === titlePageSize) break;
+      }
+    } catch {
+      // The Systems tab remains available if the history permission is revoked.
+    }
+  }
+  const opening = items.length ? "recent" : "systems";
+  const active = tab === "recent" || tab === "systems" ? tab : opening;
+  return {items, opening, active, tabs: [{id:"systems",label:"Systems"}, {id:"recent",label:"Recent"}]};
+}
+
+export function screenSource(path: string, body: {args?: Record<string, unknown>}, headers?: Record<string, string>) {
   if (!path.startsWith(sourcePath)) return;
   const route = path.slice(sourcePath.length);
+  if (route==="recent") {
+    const viewerId = Number(headers?.["X-Ether-Viewer"] ?? headers?.["x-ether-viewer"]);
+    return source(recentGames(viewerId,body?.args?.tab));
+  }
   if (route==="systems") return source({items:systemItems()});
   if (route!=="system" && route!=="system-games") return;
   const id = body?.args?.id;

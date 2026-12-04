@@ -27,6 +27,7 @@
     },
     "permissions": {
       "folders": "read",
+      "viewers": { "watch_history": "own_items" },
       "network": [
         "github.com",
         "release-assets.githubusercontent.com",

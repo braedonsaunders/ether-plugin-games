@@ -176,14 +176,20 @@ function pendingLaunch() {
   return {status:200,body:{pending:true,retryInMs:2000,job:runtimeJobPath}};
 }
 
-function failureKey(id:string) {return "launch/failure/"+id;}
-function launchFailure(id:string):LaunchFailure | undefined {
-  const failure = kv(failureKey(id)) as LaunchFailure | null;
+function previousCandidate(req:any):string {
+  const attempt = req.previousAttempt;
+  return attempt?.reason === "source_download_timeout" && /^release-[a-f0-9]{16}$/.test(attempt.candidateRef)
+    ? attempt.candidateRef : "";
+}
+
+function failureKey(id:string, previous:string) {return "launch/failure/"+id+(previous ? "/"+previous : "");}
+function launchFailure(id:string, previous:string):LaunchFailure | undefined {
+  const failure = kv(failureKey(id,previous)) as LaunchFailure | null;
   return failure && Date.now()-failure.at < retryFailureMs ? failure : undefined;
 }
 
-function rememberFailure(id:string, code:string, message:string) {
-  if (id) save(failureKey(id),{at:Date.now(),code,message});
+function rememberFailure(id:string, code:string, message:string, previous = "") {
+  if (id) save(failureKey(id,previous),{at:Date.now(),code,message});
 }
 
 function firmwareKey(system:System) {return "launch/firmware/"+system.id;}
@@ -211,16 +217,17 @@ function prepareFirmware(system:System):BIOS[] {
 
 function prepareIndexed(req:any, system:System) {
   const item = req.item;
+  const previous = previousCandidate(req);
   const bios = preparedFirmware(system) ?? prepareFirmware(system);
   if (bios.some(entry=>entry.required && !entry.path)) return {done:true};
-  if (cachedSelection(item.id)) return undefined;
+  if (cachedSelection(item.id,previous)) return undefined;
   let selection;
-  try {selection = resolveIndexed(item.id,item.title,system);}
+  try {selection = resolveIndexed(item.id,item.title,system,previous);}
   catch (error) {
     const message = error instanceof IndexedReleaseUnavailable
       ? error.message
       : "Could not search your configured indexers. Check Sources and try again.";
-    rememberFailure(item.id,"source_unavailable",message);
+    rememberFailure(item.id,"source_unavailable",message,previous);
     return {done:true};
   }
   const availability = selection ? "Matching release found" : "No matching release found";
@@ -231,7 +238,8 @@ function prepareIndexed(req:any, system:System) {
     } catch {}
   }
   if (!selection) {
-    rememberFailure(item.id,"source_unavailable","No matching release was found on your indexers and debrid.");
+    if (previous) rememberFailure(item.id,"no_alternate_source","No other matching release was found on your indexers and debrid.",previous);
+    else rememberFailure(item.id,"source_unavailable","No matching release was found on your indexers and debrid.");
     return {done:true};
   }
 }
@@ -247,13 +255,14 @@ export function resolve(req:any) {
   const homebrew = hints?.source==="homebrew";
   const indexed = hints?.source==="indexed";
   const prefetch = req.intent==="prefetch";
+  const previous = prefetch ? "" : previousCandidate(req);
   if (!system || (!homebrew && !indexed && !hints.sha1)) return launchProblem("runtime_unavailable","The game runtime could not be started.");
   const prepared = indexed ? preparedFirmware(system) : undefined;
   const bios = indexed ? prepared || [] : (hints.bios || []) as BIOS[];
-  const failure = prefetch ? undefined : launchFailure(req.item.id);
+  const failure = prefetch ? undefined : launchFailure(req.item.id,previous);
   if (failure) return launchProblem(failure.code,failure.message);
   if (bios.some(entry=>entry.required && !entry.path)) return launchProblem("bios_missing","Add the required system BIOS files to the game library and rescan.");
-  const selection = indexed ? cachedSelection(req.item.id) : undefined;
+  const selection = indexed ? cachedSelection(req.item.id,previous) : undefined;
   // The first Play puts directory inspection, source lookup and core extraction
   // on the preparation job. Polls do no such work, even during cold extraction.
   if (!prefetch && indexed && (!prepared || !selection)) return pendingLaunch();
@@ -329,11 +338,11 @@ export function runtimeJob(body:any) {
       if (result) return {status:200,body:result};
     }
     const result = prepareCore(body);
-    if (result.failed) rememberFailure(item?.id,"runtime_unavailable",result.failed);
+    if (result.failed) rememberFailure(item?.id,"runtime_unavailable",result.failed,previousCandidate(body));
     return {status:200,body:result};
   } catch {
     const message = "Could not prepare the game runtime. Try again, or check Games permissions and the media cache.";
-    rememberFailure(item?.id,"runtime_unavailable",message);
+    rememberFailure(item?.id,"runtime_unavailable",message,previousCandidate(body));
     return {status:200,body:{failed:message}};
   }
 }

@@ -12,7 +12,7 @@ const deferredExcludedTags = ["beta","proto","prototype","demo","trad","traducti
 
 export type Selection = {
   filename:string; identity:string;
-  release:{fileSelector?:DeferredSelector;nzbRef?:string;torrentRef?:string;infoHash?:string;file?:string;member?:string;zipMemberExtension?:string;archiveMemberExtensions?:string[];fileCount?:number;maxBytes:number};
+  release:{candidateRef?:string;fileSelector?:DeferredSelector;nzbRef?:string;torrentRef?:string;infoHash?:string;file?:string;member?:string;zipMemberExtension?:string;archiveMemberExtensions?:string[];fileCount?:number;maxBytes:number};
 };
 
 const cartridgeLimit = 64 * 1024 * 1024;
@@ -144,9 +144,13 @@ function sources(query:object):SourceCandidate[] {
 
 function selectionKey(id:string):string {return "indexed/source/"+id;}
 
-export function cachedSelection(id:string):Selection | undefined {
-  try { return JSON.parse(ether.kv.get(selectionKey(id)) || "null") || undefined; }
-  catch { return undefined; }
+export function cachedSelection(id:string, excluded = ""):Selection | undefined {
+  try {
+    const selected = JSON.parse(ether.kv.get(selectionKey(id)) || "null") as Selection | null;
+    if (!selected) return undefined;
+    selected.release.candidateRef ||= candidateRef(selected.release);
+    return selected.release.candidateRef !== excluded ? selected : undefined;
+  } catch { return undefined; }
 }
 
 function hashSelection(text:string):string {
@@ -159,10 +163,19 @@ function hashSelection(text:string):string {
   return (a>>>0).toString(16).padStart(8,"0")+(b>>>0).toString(16).padStart(8,"0");
 }
 
+function selectionIdentity(release:Selection["release"]) {
+  return hashSelection(JSON.stringify(release,(key,value)=>key === "candidateRef" ? undefined : value));
+}
+
+function candidateRef(candidate:Pick<SourceCandidate,"infoHash"|"torrentRef"|"nzbRef">) {
+  const key = candidate.infoHash || candidate.torrentRef || candidate.nzbRef;
+  return key ? "release-"+hashSelection(key) : "";
+}
+
 export class IndexedReleaseUnavailable extends Error {}
 
-export function resolveIndexed(id:string,title:string,system:System):Selection | undefined {
-  const existing = cachedSelection(id);
+export function resolveIndexed(id:string,title:string,system:System,excluded = ""):Selection | undefined {
+  const existing = cachedSelection(id,excluded);
   if (existing) return existing;
   const tried = new Set<string>();
   let matchingUncached = false;
@@ -175,7 +188,11 @@ export function resolveIndexed(id:string,title:string,system:System):Selection |
     const likely:SourceCandidate[] = [];
     for (const [index,candidate] of search.entries()) {
       const name = candidate.title || "";
-      const key = candidate.nzbRef || candidate.torrentRef || candidate.infoHash;
+      const key = candidateRef(candidate);
+      if (key && key === excluded) {
+        logSource("Release skipped",{name:name.slice(0,140),indexer:candidate.indexer,reason:"previous_download_timeout"});
+        continue;
+      }
       const eligible = matchesName(name,title,system,false) || looksLikePack(name,system);
       if (key && eligible && !tried.has(key)) {
         tried.add(key);
@@ -212,7 +229,7 @@ export function resolveIndexed(id:string,title:string,system:System):Selection |
         const fileSelector = {title:normalize(title),extensions:system.extensions,preferredTags:deferredPreferredTags,excludedTags:deferredExcludedTags};
         deferred = {
           filename:title+"."+system.extensions[0],
-          release:{torrentRef:candidate.torrentRef,infoHash:candidate.infoHash,fileSelector,maxBytes},
+          release:{torrentRef:candidate.torrentRef,infoHash:candidate.infoHash,fileSelector,maxBytes,candidateRef:candidateRef(candidate)},
         };
       }
       if (canDefer && !knownCached(candidate)) {
@@ -276,9 +293,9 @@ export function resolveIndexed(id:string,title:string,system:System):Selection |
         const {filename,...paths} = selected;
         const release = {
           ...(nzbRef ? {nzbRef} : {torrentRef:filed.torrentRef || candidate.torrentRef,infoHash:filed.infoHash || candidate.infoHash}),
-          ...paths,...(filed.fileCount && {fileCount:filed.fileCount}),maxBytes,
+          ...paths,...(filed.fileCount && {fileCount:filed.fileCount}),maxBytes,candidateRef:candidateRef(candidate),
         };
-        const found = {filename,identity:hashSelection(JSON.stringify(release)),release};
+        const found = {filename,identity:selectionIdentity(release),release};
         ether.kv.put(selectionKey(id),JSON.stringify(found));
         logSource("Release selected",{name,indexer:candidate.indexer,file:filename.slice(0,140)});
         return found;
@@ -290,11 +307,12 @@ export function resolveIndexed(id:string,title:string,system:System):Selection |
     }
   }
   if (deferred) {
-    const result = {...deferred,identity:hashSelection(JSON.stringify(deferred.release))};
+    const result = {...deferred,identity:selectionIdentity(deferred.release)};
     ether.kv.put(selectionKey(id),JSON.stringify(result));
     logSource("Release selected",{title,reason:"deferred_file_match"});
     return result;
   }
+  if (excluded) return undefined;
   if (matchingUncached) throw new IndexedReleaseUnavailable("A matching release was found, but debrid could not provide its files. Check your debrid service or try again later.");
   return undefined;
 }

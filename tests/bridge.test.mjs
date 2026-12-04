@@ -457,3 +457,17 @@ test('touch capability enables the touch pad even with a desktop user agent', as
   assert(mounted.some(node=>node.name==='details'));
   await settle();
 });
+
+test('scoped preparation reports downloading before content becomes available', async () => {
+  const { readScopedContent } = await import('../assets/player.mjs');
+  let requests = 0;
+  let notices = 0;
+  const payload = await readScopedContent(async (_,options) => {
+    assert.equal(options.signal.aborted,false);
+    if (++requests === 1) return new Response(null,{status:503,headers:{'Retry-After':'1'}});
+    return new Response('ready');
+  },'https://ether.example/launch/payload','GET','text',()=>{ notices++; });
+  assert.equal(payload.data,'ready');
+  assert.equal(notices,1);
+  assert.equal(requests,2);
+});

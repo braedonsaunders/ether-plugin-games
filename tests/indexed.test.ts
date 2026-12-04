@@ -154,3 +154,25 @@ test("a known-cached pack beats an uncached standalone with the exact title", t=
   assert.equal(result?.filename,"A Game (USA, Australia).sfc");
   assert.deepEqual(checked,["cached"]);
 });
+
+test("a failed ticket can exclude its selected candidate on a fresh launch", t=>{
+  const store=new Map<string,string>();
+  const original=Object.getOwnPropertyDescriptor(globalThis,"ether");
+  Object.defineProperty(globalThis,"ether",{configurable:true,value:{
+    kv:{get:(key:string)=>store.get(key),put:(key:string,value:string)=>store.set(key,value)},
+    sources:{resolve(request:any) {
+      assert.equal(request.kind,"indexer_search");
+      return {candidates:[{title:"A Game",torrentRef:"first"},{title:"A Game",torrentRef:"second"}]};
+    }},
+  }});
+  t.after(()=>{
+    if (original) Object.defineProperty(globalThis,"ether",original);
+    else Reflect.deleteProperty(globalThis,"ether");
+  });
+  const first=resolveIndexed("title","A Game",snes);
+  const second=resolveIndexed("title","A Game",snes,first?.release.candidateRef);
+  assert.equal(first?.release.torrentRef,"first");
+  assert.equal(second?.release.torrentRef,"second");
+  assert.notEqual(first?.identity,second?.identity);
+  assert.equal(resolveIndexed("title","A Game",snes)?.identity,second?.identity);
+});

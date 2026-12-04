@@ -1,10 +1,10 @@
 import {screenSource} from "./screens";
 import {detect, systems} from "./systems";
-import {metadata, metadataVersion} from "./metadata";
+import {metadata, metadataVersion, testMetadata} from "./metadata";
 import {fixtureArtwork, gameArtwork, landscapeArt, platformItem, type Art} from "./presentation";
 import {firmware, resolve, runtimeJob} from "./runtime";
 import {homebrewJob,readHomebrew} from "./homebrew";
-import {discoveryJob} from "./discovery";
+import {catalogueJobPath, discoveryJob, requestCatalogue, scheduledCatalogue} from "./discovery";
 
 const browsePath = "/ether/v1/kinds/games/";
 const scanJob = "/ether/job/scan";
@@ -172,15 +172,20 @@ export function handle(req:any) {
   const body=typeof req.body==="string" ? JSON.parse(req.body || "{}") : req.body || {};
   if (req.path==="/ether/health") return reply({status:"ok"});
   if (req.path==="/ether/configure") return reply({errors:{}});
-  if (req.path==="/ether/view/library") return reply({title:"$t:library",spec:{
-    specVersion:1,layout:"detail",header:[{kind:"page-header",title:"$t:library"}],
-    body:[
-      {kind:"widget",widget:"ether.actionButton",props:{label:"$t:add_handheld",action:"add-homebrew"}},
-      {kind:"widget",widget:"ether.actionButton",props:{label:"$t:add_nes",action:"add-nesdev"}},
-      {kind:"widget",widget:"ether.actionButton",props:{label:"$t:scan",action:"scan"}},
-      {kind:"widget",widget:"ether.actionButton",props:{label:"$t:discovery",action:"import-discovery"}},
-    ],
-  }});
+  if (req.path==="/ether/view/library") {
+    const catalogue = requestCatalogue();
+    return reply({title:"$t:library",job:catalogue.job,nextRefreshSec:catalogue.nextRefreshSec,spec:{
+      specVersion:1,layout:"detail",header:[{kind:"page-header",title:"$t:library",description:"$t:plays_from"}],
+      body:[
+        {kind:"text",content:"$t:plays_from"},
+        ...(catalogue.loading ? [{kind:"text",content:"$t:catalogue_loading"}] :
+          catalogue.failed ? [{kind:"text",content:"$t:catalogue_unavailable"}] : []),
+        {kind:"widget",widget:"ether.actionButton",props:{label:"$t:scan",action:"scan"}},
+      ],
+    }});
+  }
+  if (req.path==="/ether/v1/setup/test-igdb") return reply({ok:testMetadata("igdb")});
+  if (req.path==="/ether/v1/setup/test-rawg") return reply({ok:testMetadata("rawg")});
   if (req.path==="/ether/action/add-homebrew") return reply({job:"/ether/job/homebrew"});
   if (req.path==="/ether/action/add-nesdev") return reply({job:"/ether/job/nesdev"});
   if (req.path==="/ether/job/homebrew"||req.path==="/ether/job/nesdev") {
@@ -189,11 +194,8 @@ export function handle(req:any) {
       return reply(homebrewJob({continuation:body.continuation||{collection,index:0,added:0}}));
     } catch {return reply({failed:"Could not add the homebrew collection."});}
   }
-  if (req.path==="/ether/action/import-discovery") return reply({job:"/ether/job/discovery"});
-  if (req.path==="/ether/job/discovery") {
-    try {return reply(discoveryJob(body));}
-    catch {return reply({failed:"Could not read Wikidata discovery. Check the network permission and retry."});}
-  }
+  if (req.path==="/ether/action/scheduled-discovery") return reply(scheduledCatalogue());
+  if (req.path===catalogueJobPath) return reply(discoveryJob());
   if (req.path==="/ether/action/scan") return reply({job:scanJob});
   if (req.path==="/ether/action/scheduled-presentation-refresh") {
     return reply(ether.kv.get(presentationDoneKey) ? {} : {job:presentationRefresh});

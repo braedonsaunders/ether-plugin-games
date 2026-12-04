@@ -1,4 +1,5 @@
 import type {System} from "./systems";
+import {serviceEnabled,setServiceStatus} from "./integrations";
 
 import {landscapeArt, type Art} from "./presentation";
 
@@ -105,11 +106,12 @@ function rawg(title: string, system: System): Metadata | null {
 }
 
 export function metadata(title:string,system:System):Metadata {
+  const settings=ether.settings.get();
   let primary:Metadata | null = null;
-  try { primary = igdb(title,system); } catch {}
+  if (serviceEnabled(settings,"igdb")) try { primary = igdb(title,system); } catch {}
   if (primary?.art && primary.summary && primary.fields?.developer && primary.fields.genre) return primary;
   let secondary:Metadata | null = null;
-  try { secondary = rawg(title,system); } catch {}
+  if (serviceEnabled(settings,"rawg")) try { secondary = rawg(title,system); } catch {}
   return {
     summary:primary?.summary || secondary?.summary,
     year:primary?.year || secondary?.year,
@@ -124,7 +126,7 @@ export function metadata(title:string,system:System):Metadata {
 }
 
 // Optional enrichment uses one IGDB query per bounded discovery page.
-export function catalogueMetadata(titles:string[],system:System):Array<Metadata|undefined> {
+function igdbCatalogueMetadata(titles:string[],system:System):Array<Metadata|undefined> {
   if (!titles.length || !system.igdb) return [];
   try {
     const id = ether.secret.get("igdbClientId");
@@ -145,4 +147,34 @@ export function catalogueMetadata(titles:string[],system:System):Array<Metadata|
       return row ? igdbMetadata(row,system) : undefined;
     });
   } catch { return []; }
+}
+
+
+export function catalogueMetadata(titles:string[],system:System,settings:Record<string,unknown>):Array<Metadata|undefined> {
+  const igdbResults=serviceEnabled(settings,"igdb") ? igdbCatalogueMetadata(titles,system) : [];
+  const rawgEnabled=serviceEnabled(settings,"rawg");
+  let rawgRemaining=2;
+  return titles.map((title,index)=>{
+    if (igdbResults[index] || !rawgEnabled || rawgRemaining === 0) return igdbResults[index];
+    rawgRemaining--;
+    try {return rawg(title,system) || undefined;} catch {return undefined;}
+  });
+}
+
+export function testMetadata(service:"igdb"|"rawg") {
+  let ok=false;
+  try {
+    if (service === "igdb") {
+      const id=ether.secret.get("igdbClientId");
+      const secret=ether.secret.get("igdbClientSecret");
+      const bearer=id && secret && token(id,secret);
+      if (bearer) ok=Array.isArray(call({method:"POST",url:"https://api.igdb.com/v4/platforms",
+        headers:{"Client-ID":id,"Authorization":"Bearer "+bearer},body:"fields id; limit 1;"}));
+    } else {
+      const key=ether.secret.get("rawgKey");
+      if (key) ok=Array.isArray(call({url:`https://api.rawg.io/api/platforms?key=${encodeURIComponent(key)}&page_size=1`})?.results);
+    }
+  } catch {}
+  setServiceStatus(service,{health:ok ? "ok" : "error"});
+  return ok;
 }

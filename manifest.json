@@ -27,7 +27,9 @@
     },
     "permissions": {
       "folders": "read",
-      "viewers": { "watch_history": "own_items" },
+      "viewers": {
+        "watch_history": "own_items"
+      },
       "network": [
         "github.com",
         "release-assets.githubusercontent.com",
@@ -104,6 +106,14 @@
                   {
                     "field": "developer",
                     "label": "Developer"
+                  },
+                  {
+                    "field": "source",
+                    "label": "Source"
+                  },
+                  {
+                    "field": "availability",
+                    "label": "Availability"
                   }
                 ]
               }
@@ -141,6 +151,11 @@
               "type": "strings",
               "label": "Genre",
               "indexed": true
+            },
+            {
+              "key": "availability",
+              "type": "string",
+              "label": "Availability"
             }
           ],
           "art": [
@@ -176,13 +191,17 @@
           },
           "cache": {
             "maxBytes": 2147483648
-          }
+          },
+          "searchCategories": [
+            1000,
+            4000
+          ]
         }
       ],
       "pages": [
         {
           "key": "library",
-          "label": "ROM library",
+          "label": "Games library",
           "route": "/ether/view/library"
         }
       ],
@@ -197,6 +216,81 @@
             "system": "screens/system.json"
           }
         }
+      ],
+      "integrations": [
+        {
+          "key": "wikidata",
+          "role": "catalog",
+          "label": "Wikidata",
+          "description": "Discover games for every supported system.",
+          "logo": "assets/integrations/wikidata.png",
+          "mediaKinds": [
+            "games"
+          ],
+          "defaultEnabled": true
+        },
+        {
+          "key": "homebrew-hub",
+          "role": "catalog",
+          "label": "Homebrew Hub",
+          "description": "Browse licensed handheld homebrew games.",
+          "logo": "assets/integrations/homebrew-hub.png",
+          "mediaKinds": [
+            "games"
+          ],
+          "defaultEnabled": true
+        },
+        {
+          "key": "nesdev",
+          "role": "catalog",
+          "label": "NESdev",
+          "description": "Browse licensed NES homebrew from the NESdev community.",
+          "logo": "assets/integrations/nesdev.png",
+          "mediaKinds": [
+            "games"
+          ],
+          "defaultEnabled": true
+        },
+        {
+          "key": "folders",
+          "role": "catalog",
+          "label": "ROM folders",
+          "description": "Browse games from folders you grant to Games.",
+          "mediaKinds": [
+            "games"
+          ],
+          "defaultEnabled": true,
+          "local": true
+        },
+        {
+          "key": "igdb",
+          "role": "enrichment",
+          "label": "IGDB",
+          "description": "Add descriptions, release details and cover art to the Games catalogue.",
+          "logo": "assets/integrations/igdb.png",
+          "mediaKinds": [
+            "games"
+          ],
+          "requiredFields": [
+            "igdbClientId",
+            "igdbClientSecret"
+          ],
+          "testRoute": "/ether/v1/setup/test-igdb"
+        },
+        {
+          "key": "rawg",
+          "role": "enrichment",
+          "label": "RAWG",
+          "description": "Add descriptions, developers and artwork to the Games catalogue.",
+          "logo": "assets/integrations/rawg.png",
+          "mediaKinds": [
+            "games"
+          ],
+          "requiredFields": [
+            "rawgKey"
+          ],
+          "testRoute": "/ether/v1/setup/test-rawg"
+        }
       ]
     },
     "schedule": [
@@ -207,6 +301,10 @@
       {
         "every": "15m",
         "call": "/ether/action/scheduled-presentation-refresh"
+      },
+      {
+        "every": "15m",
+        "call": "/ether/action/scheduled-discovery"
       }
     ],
     "summary": "$t:summary",

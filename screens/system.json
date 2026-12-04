@@ -10,16 +10,17 @@
   "presentation": "page",
   "params": {
     "system": { "type": "string", "max": 32 },
-    "after": { "type": "string", "max": 128 }
+    "after": { "type": "string", "max": 512 }
   },
   "sources": {
-    "platform": { "from": "plugin", "route": "system", "args": { "id": "{param.system}" } },
-    "games": { "from": "plugin", "route": "system-games", "args": { "id": "{param.system}", "after": "{param.after}" } }
+    "platform": { "from": "plugin", "route": "system", "scope": "viewer", "args": { "id": "{param.system}" } },
+    "games": { "from": "plugin", "route": "system-games", "scope": "viewer", "args": { "id": "{param.system}", "after": "{param.after}" } }
   },
   "strings": {
     "unavailable": "This game system is unavailable.",
     "empty": "No games are available on this page.",
-    "next": "Next page"
+    "next": "Next page",
+    "loading": "Loading catalogue…"
   },
   "tokens": {
     "gutter": "max(28px, 4vw)",
@@ -35,6 +36,7 @@
         "style": { "padding": "0 $gutter", "gap": "22px" },
         "small": { "padding": "0 18px" },
         "children": [
+          { "type": "text", "text": "{s:loading}", "when": [{ "test": "src.platform.loading" }], "style": { "color": "$ui.inkQuiet", "font-size": "15px" } },
           {
             "type": "box",
             "when": [{ "test": "src.platform.card.id" }],
@@ -116,7 +118,7 @@
           {
             "type": "text",
             "text": "{s:empty}",
-            "when": [{ "test": "src.platform.card.id" }, { "test": "src.games.items.0", "not": true }, { "test": "src.games.$pending", "not": true }],
+            "when": [{ "test": "src.platform.card.id" }, { "test": "src.games.items.0", "not": true }, { "test": "src.games.$pending", "not": true }, { "test": "src.platform.loading", "not": true }],
             "style": { "color": "$ui.inkQuiet", "font-size": "15px" }
           },
           {

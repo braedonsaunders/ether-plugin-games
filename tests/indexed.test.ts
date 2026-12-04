@@ -32,9 +32,9 @@ test("a vetted Usenet selection requests the vault once and reuses the saved sel
   const original=Object.getOwnPropertyDescriptor(globalThis,"ether");
   Object.defineProperty(globalThis,"ether",{configurable:true,value:{
     kv:{get:(key:string)=>store.get(key),put:(key:string,value:string)=>store.set(key,value)},
-    sources:{resolve(request:{kind:string; nzbRef?:string; category?:string; candidate?:{nzbRef:string}}) {
+    sources:{resolve(request:{kind:string; nzbRef?:string; mediaKind?:string; candidate?:{nzbRef:string}}) {
       calls.push(request.kind);
-      if (request.kind==="indexer_search") assert.equal(request.category,"1000");
+      if (request.kind==="indexer_search") assert.equal(request.mediaKind,"games");
       if (request.kind==="nzb_request") assert.equal(request.nzbRef,"search-ref");
       if (request.kind==="usenet_check") assert.equal(request.nzbRef,"vault-ref");
       if (request.kind==="release_files") assert.deepEqual(request.candidate,{nzbRef:"vault-ref"});

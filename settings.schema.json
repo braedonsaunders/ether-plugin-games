@@ -34,62 +34,6 @@
           "label": "Weekly"
         }
       ]
-    },
-    {
-      "key": "discoveryPlatform",
-      "kind": "select",
-      "label": "Discover games for",
-      "default": "all",
-      "options": [
-        {
-          "value": "all",
-          "label": "All supported discovery platforms"
-        },
-        {
-          "value": "nes",
-          "label": "NES"
-        },
-        {
-          "value": "snes",
-          "label": "Super Nintendo"
-        },
-        {
-          "value": "gb",
-          "label": "Game Boy"
-        },
-        {
-          "value": "gbc",
-          "label": "GBC"
-        },
-        {
-          "value": "gba",
-          "label": "GBA"
-        },
-        {
-          "value": "n64",
-          "label": "Nintendo 64"
-        },
-        {
-          "value": "nds",
-          "label": "Nintendo DS"
-        },
-        {
-          "value": "md",
-          "label": "Genesis"
-        },
-        {
-          "value": "sms",
-          "label": "SMS"
-        },
-        {
-          "value": "vb",
-          "label": "Virtual Boy"
-        },
-        {
-          "value": "ps1",
-          "label": "PlayStation"
-        }
-      ]
     }
   ]
 }

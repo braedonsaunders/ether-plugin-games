@@ -71,7 +71,8 @@ function matchesName(value:string,title:string,system:System,stripExtension:bool
 
 export function selectFile(files:ListedFile[],title:string,system:System) {
   const matches:Array<{file:string; member?:string; filename:string}> = [];
-  const match = (path:string) => system.extensions.includes(extension(path)) && matchesName(path,title,system,true);
+  const acceptable = system.extensions.length ? system.extensions : ["zip"];
+  const match = (path:string) => acceptable.includes(extension(path)) && matchesName(path,title,system,true);
   for (const file of files) {
     if (!file?.path) continue;
     if (match(file.path)) matches.push({file:file.path,filename:fileName(file.path)});
@@ -122,8 +123,7 @@ function hashSelection(text:string):string {
 export function resolveIndexed(id:string,title:string,system:System):Selection | undefined {
   const existing = cachedSelection(id);
   if (existing) return existing;
-  const category = system.id==="nds" ? "1000,1010" : "1000";
-  const search = sources({kind:"indexer_search",query:title,category,timeoutMs:3500});
+  const search = sources({kind:"indexer_search",query:title,mediaKind:"games",timeoutMs:3500});
   const likely = search.filter(candidate=>
     candidate.nzbRef || candidate.torrentRef || candidate.infoHash,
   ).sort((a,b)=>Number(matchesName(b.title||"",title,system,false))-Number(matchesName(a.title||"",title,system,false)));
@@ -163,7 +163,7 @@ export function resolveIndexed(id:string,title:string,system:System):Selection |
       const {filename,...paths} = selected;
       const release = {
         ...(nzbRef ? {nzbRef} : {torrentRef:filed.torrentRef || candidate.torrentRef,infoHash:filed.infoHash || candidate.infoHash}),
-        ...paths,...(filed.fileCount && {fileCount:filed.fileCount}),maxBytes:system.id==="ps1" ? discLimit : cartridgeLimit,
+        ...paths,...(filed.fileCount && {fileCount:filed.fileCount}),maxBytes:["ps1","pcecd","arcade","mame2003plus"].includes(system.id) ? discLimit : cartridgeLimit,
       };
       const found = {filename,identity:hashSelection(JSON.stringify(release)),release};
       ether.kv.put(selectionKey(id),JSON.stringify(found));

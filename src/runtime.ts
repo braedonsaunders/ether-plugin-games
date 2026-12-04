@@ -170,7 +170,18 @@ export function resolve(req:any) {
   const indexed = hints?.source==="indexed";
   const prefetch = req.intent==="prefetch";
   if (!system || (!homebrew && !indexed && !hints.sha1)) return launchProblem("runtime_unavailable","The game runtime could not be started.");
-  const bios = (hints.bios || []) as Array<{name:string;required:boolean;path:string}>;
+  let bios = (hints.bios || []) as Array<{name:string;required:boolean;path:string}>;
+  if (indexed && !prefetch && system.bios?.length) {
+    bios=system.bios.map(entry=>{
+      for (const root of ether.folders.roots()) {
+        for (const directory of ["",...system.folders]) {
+          const path=biosPath(root,directory+"/game",entry.name);
+          if (path) return {...entry,path:root+"/"+path};
+        }
+      }
+      return {...entry,path:""};
+    });
+  }
   if (bios.some(entry => entry.required && !entry.path)) return launchProblem("bios_missing","Add the required system BIOS files to the game library and rescan.");
   const shared = kv(sharedKey);
   const core = kv("runtime/"+version+"/"+system.core);
@@ -184,7 +195,16 @@ export function resolve(req:any) {
   if (indexed) {
     try {selection=prefetch ? cachedSelection(req.item.id) : resolveIndexed(req.item.id,req.item.title,system);}
     catch {return launchProblem("source_unavailable","Could not search the configured sources.");}
-    if (!prefetch && !selection) return launchProblem("source_unavailable","No matching release was found on the configured sources.");
+    if (!prefetch) {
+      const availability=selection ? "Matching release found" : "No matching release found";
+      if (req.item.fields?.availability!==availability) {
+        try {
+          ether.kv.put("indexed/availability/"+req.item.id,availability);
+          ether.kinds.upsert("games",[{...req.item,fields:{...req.item.fields,availability}}]);
+        } catch {}
+      }
+      if (!selection) return launchProblem("source_unavailable","No matching release was found on your indexers and debrid.");
+    }
   }
   const controllerHints = controller(system);
   if (homebrew) controllerHints.players=hints.players===2?2:1;
@@ -193,12 +213,12 @@ export function resolve(req:any) {
   const relative = selection?.filename || hints.relative || req.item.title;
   const archive = !indexed && relative.toLowerCase().endsWith(".zip");
   const arcade = system.id === "arcade" || system.id === "mame2003plus";
-  const ext = (indexed && !selection ? system.extensions[0] : archive && !arcade ? system.extensions[0] : relative.split(".").pop()) || "bin";
+  const ext = (indexed && !selection ? (system.extensions[0] || "zip") : archive && !arcade ? system.extensions[0] : relative.split(".").pop()) || "bin";
   const natural = relative.split("/").pop().replace(/\.[^.]+$/,"");
   const romLabel = natural.replace(/[^a-zA-Z0-9_.-]/g,"_").slice(0,120) || "game";
   const romName = romLabel+"."+ext.toLowerCase();
   const romPath = "rom/"+romName;
-  const mountable = runtimeReady && homebrewReady && (!indexed || !!selection);
+  const mountable = runtimeReady && homebrewReady && (!indexed || !!selection && (!prefetch || !system.bios?.some(entry=>entry.required)));
   const rom =
     !mountable ? {playRequired:true} :
     indexed ? {release:selection.release,name:romName,mime:"application/octet-stream"} :

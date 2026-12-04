@@ -1,4 +1,5 @@
 import {systems} from "./systems";
+import {requestCatalogue} from "./discovery";
 
 const sourcePath = "/ether/v1/screens/games/sources/";
 const titlePageSize = 36;
@@ -13,8 +14,8 @@ function itemCard(id: string) {
   return {$item:{kind:"games",id}};
 }
 
-function source(value: unknown) {
-  return {status:200,body:{value,maxAgeSec:5}};
+function source(value: unknown, preparation?:ReturnType<typeof requestCatalogue>) {
+  return {status:200,body:{value,maxAgeSec:5,job:preparation?.job,nextRefreshSec:preparation?.nextRefreshSec}};
 }
 
 function systemItems() {
@@ -72,15 +73,29 @@ export function screenSource(path: string, body: {args?: Record<string, unknown>
     const viewerId = Number(headers?.["X-Ether-Viewer"] ?? headers?.["x-ether-viewer"]);
     return source(recentGames(viewerId,body?.args?.tab));
   }
-  if (route==="systems") return source({items:systemItems()});
+  if (route==="systems") {
+    const preparation=requestCatalogue();
+    return source({items:systemItems(),loading:preparation.loading,failed:preparation.failed},preparation);
+  }
   if (route!=="system" && route!=="system-games") return;
   const id = body?.args?.id;
   if (typeof id!=="string" || !systems.some(system=>system.id===id)) {
     return source(route==="system" ? {card:null} : {items:[],next:""});
   }
   const parentId = "platform-"+id;
-  if (route==="system") return source({card:itemCard(parentId)});
+  if (route==="system") {
+    const preparation=requestCatalogue();
+    return source({card:itemCard(parentId),loading:preparation.loading,failed:preparation.failed},preparation);
+  }
   const after = body?.args?.after;
-  const cursor = typeof after==="string" && /^[A-Za-z0-9][A-Za-z0-9._~-]{0,127}$/.test(after) ? after : "";
+  const cursor = typeof after==="string" && /^[A-Za-z0-9][A-Za-z0-9._~-]{0,511}$/.test(after) ? after : "";
+  if (headers?.["X-Ether-Viewer"] || headers?.["x-ether-viewer"]) {
+    try {
+      const page=ether.kinds.browse("games",{parentId,level:"game",sort:"title",cursor,limit:titlePageSize});
+      return source({items:(page.items || []).map((item:StoredItem)=>itemCard(item.id)),next:page.nextCursor || ""});
+    } catch {
+      // Browsing an older host falls back to its compatible cursor.
+    }
+  }
   return source(systemGames(parentId,cursor));
 }

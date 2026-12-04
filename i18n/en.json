@@ -1,8 +1,10 @@
 {
   "summary": "Browse ROM folders and discover games for playback in Vela.",
-  "library": "ROM library",
+  "library": "Games library",
   "scan": "Scan ROM folders",
   "add_handheld": "Add handheld homebrew games",
   "add_nes": "Add NESdev games",
-  "discovery": "Import discovery catalogue"
+  "plays_from": "Plays from your indexers and debrid",
+  "catalogue_loading": "Loading catalogue…",
+  "catalogue_unavailable": "Some catalogues are temporarily unavailable."
 }

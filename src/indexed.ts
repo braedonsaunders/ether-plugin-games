@@ -2,7 +2,7 @@ import type {System} from "./systems";
 
 type ListedFile = {path:string; size?:number; members?:ListedFile[]};
 type SourceCandidate = {
-  title?:string; indexer?:string; cached?:boolean; nzbRef?:string; torrentRef?:string; infoHash?:string; fileCount?:number;
+  title?:string; indexer?:string; cached?:boolean; size?:number; nzbRef?:string; torrentRef?:string; infoHash?:string; fileCount?:number;
   files?:ListedFile[]; usenetCheck?:{available:boolean;playbackFailed?:boolean};
 };
 
@@ -12,13 +12,19 @@ const deferredExcludedTags = ["beta","proto","prototype","demo","trad","traducti
 
 export type Selection = {
   filename:string; identity:string; selectionVersion?:number;
-  release:{candidateRef?:string;fileSelector?:DeferredSelector;nzbRef?:string;torrentRef?:string;infoHash?:string;file?:string;member?:string;zipMemberExtension?:string;archiveMemberExtensions?:string[];fileCount?:number;maxBytes:number};
+  release:{candidateRef?:string;fileSelector?:DeferredSelector;nzbRef?:string;torrentRef?:string;infoHash?:string;file?:string;member?:string;zipMemberExtension?:string;archiveMemberExtensions?:string[];fileCount?:number;maxBytes:number;queue?:{size:number;limit:number}};
 };
 
-const deferredSelectionVersion = 3;
+const deferredSelectionVersion = 4;
+const MiB = 1024 * 1024;
+const scopedQueueLimit:Record<string,number> = {
+  atari2600: MiB, atari7800: MiB, nes: 8 * MiB, gb: 8 * MiB, gbc: 16 * MiB,
+  snes: 16 * MiB, gba: 64 * MiB, n64: 64 * MiB, nds: 512 * MiB,
+};
 const cartridgeLimit = 64 * 1024 * 1024;
 const discLimit = 768 * 1024 * 1024;
 const archiveExtensions = ["zip","7z","rar"];
+const collectionLabel = /\b(?:rom[ .-]*(?:set|collection)|(?:complete|full)[ .-]*(?:set|collection)|multi[ .-]*game[ .-]*pack)\b/i;
 const wrongEditions = /\b(?:beta|proto(?:type)?|demo|trad(?:uction)?|hack|trainer|bootleg|homebrew)\b/i;
 const releaseTags = /\b(?:rom|roms|retail|verified|repack|proper|no[ .-]?intro|redump|usa|europe|japan|world|eng|english|rev[ .-]?[a-z0-9]+)\b/gi;
 
@@ -194,8 +200,9 @@ export function cachedSelection(id:string, excluded = ""):Selection | undefined 
   try {
     const selected = JSON.parse(ether.kv.get(selectionKey(id)) || "null") as Selection | null;
     if (!selected || selected.release.fileSelector && selected.selectionVersion !== deferredSelectionVersion) return undefined;
+    selected.release.queue ??= {size:0,limit:0};
     selected.release.candidateRef ||= candidateRef(selected.release);
-    return selected.release.candidateRef !== excluded ? selected : undefined;
+    return selected.release.candidateRef !== excluded && (!excluded || !selected.release.fileSelector) ? selected : undefined;
   } catch { return undefined; }
 }
 
@@ -210,7 +217,7 @@ function hashSelection(text:string):string {
 }
 
 function selectionIdentity(release:Selection["release"]) {
-  return hashSelection(JSON.stringify(release,(key,value)=>key === "candidateRef" ? undefined : value));
+  return hashSelection(JSON.stringify(release,(key,value)=>key === "candidateRef" || key === "queue" ? undefined : value));
 }
 
 function candidateRef(candidate:Pick<SourceCandidate,"infoHash"|"torrentRef"|"nzbRef">) {
@@ -226,7 +233,7 @@ export function resolveIndexed(id:string,title:string,system:System,excluded = "
   const tried = new Set<string>();
   let matchingUncached = false;
   let deferred:Omit<Selection,"identity"> | undefined;
-  let deferredRank = 0;
+
   const base = title.split(/[:：]/,1)[0].trim();
   const plain = normalize(title);
   const platformQuery = system.id === "mame2003plus" ? "MAME 2003 Plus ROM Set" : system.label+" No-Intro";
@@ -272,19 +279,24 @@ export function resolveIndexed(id:string,title:string,system:System,excluded = "
       const exact = matchesName(name,title,system,false);
       const maxBytes = ["ps1","pcecd","arcade","mame2003plus"].includes(system.id) ? discLimit : cartridgeLimit;
       const hasTorrent = candidate.torrentRef || candidate.infoHash;
-      const canDefer = system.extensions.length && hasTorrent && !knownCached(candidate) && (exact || looksLikePack(name,system));
-      const candidateRank = exact ? 2 : 1;
-      if (canDefer && candidateRank > deferredRank) {
-        deferredRank = candidateRank;
+      const coldTorrent = hasTorrent && !knownCached(candidate);
+      const limit = Math.min(maxBytes,scopedQueueLimit[system.id] || maxBytes);
+      const size = candidate.size ?? 0;
+      const canDefer = !excluded && !deferred && coldTorrent && exact && !looksLikePack(name,system) &&
+        !collectionLabel.test(name) && (candidate.fileCount ?? 0) <= 8 &&
+        system.extensions.length && Number.isSafeInteger(size) && size > 0 && size <= limit;
+      if (canDefer) {
         const [primary,...alternateTitles] = titleNames(title);
         const fileSelector = {title:primary,...(alternateTitles.length && {alternateTitles}),extensions:system.extensions,preferredTags:deferredPreferredTags,excludedTags:deferredExcludedTags};
         deferred = {
           filename:title+"."+system.extensions[0],
-          release:{torrentRef:candidate.torrentRef,infoHash:candidate.infoHash,fileSelector,maxBytes,candidateRef:candidateRef(candidate)},
+          release:{torrentRef:candidate.torrentRef,infoHash:candidate.infoHash,fileSelector,maxBytes,candidateRef:candidateRef(candidate),queue:{size,limit}},
         };
       }
-      if (canDefer) {
-        logSource("Release listing deferred",{name,indexer:candidate.indexer,reason:"not_known_cached"});
+      if (coldTorrent) {
+        logSource(canDefer ? "Release listing deferred" : "Release rejected",{
+          name,indexer:candidate.indexer,size,reason:canDefer ? "not_known_cached" : "uncached_or_unbounded",
+        });
         continue;
       }
       try {
@@ -344,7 +356,7 @@ export function resolveIndexed(id:string,title:string,system:System,excluded = "
         const {filename,...paths} = selected;
         const release = {
           ...(nzbRef ? {nzbRef} : {torrentRef:filed.torrentRef || candidate.torrentRef,infoHash:filed.infoHash || candidate.infoHash}),
-          ...paths,...(filed.fileCount && {fileCount:filed.fileCount}),maxBytes,candidateRef:candidateRef(candidate),
+          ...paths,...(filed.fileCount && {fileCount:filed.fileCount}),maxBytes,candidateRef:candidateRef(candidate),queue:{size:0,limit:0},
         };
         const found = {filename,identity:selectionIdentity(release),release};
         ether.kv.put(selectionKey(id),JSON.stringify(found));

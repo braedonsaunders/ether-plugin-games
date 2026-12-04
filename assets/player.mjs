@@ -140,10 +140,11 @@ export async function waitForGameFrames(manager, wait = ms => new Promise(resolv
   throw new LaunchResourceError('runtime_stalled', 'The game stopped while starting.');
 }
 
-export async function readScopedContent(fetchAsset, url, method, responseType, downloading) {
+export async function readScopedContent(fetchAsset, url, method, responseType, progress) {
   const maxWait = 45_000;
   const controller = new AbortController();
   let retryDeadline = 0;
+  let phase;
   let timer;
   try {
     for (;;) {
@@ -159,9 +160,13 @@ export async function readScopedContent(fetchAsset, url, method, responseType, d
         if (!retryDeadline) {
           retryDeadline = performance.now() + maxWait;
           timer = setTimeout(() => controller.abort(), maxWait);
-          downloading?.();
         }
-        await response.body?.cancel().catch(() => {});
+        const queued = (await response.json().catch(() => null))?.error?.code === 'source_queued';
+        const next = queued ? 'queued' : 'downloading';
+        if (next !== phase) {
+          phase = next;
+          progress?.(phase);
+        }
         const remaining = retryDeadline - performance.now();
         if (remaining <= 0) break;
         const delay = Math.min(5, Math.max(1, Number(response.headers.get('Retry-After')) || 3));
@@ -171,6 +176,12 @@ export async function readScopedContent(fetchAsset, url, method, responseType, d
       }
       const error = method === 'HEAD' ? {} : (await response.json().catch(() => ({})))?.error;
       if (response.status === 409 && (error?.code === 'play_required' || method === 'HEAD')) throw playRequired();
+      if (error?.code === 'no_alternate_source') {
+        throw new LaunchResourceError('no_alternate_source', 'No ready alternate source is available. If the original release is queued, it can finish after you go back.');
+      }
+      if (error?.code === 'source_queue_busy' || error?.code === 'no_alternate_source') {
+        throw new LaunchResourceError(error.code, error.message);
+      }
       if (error?.code === 'no_matching_file') {
         throw new LaunchResourceError('no_matching_file', 'No matching file was found in the release.');
       }
@@ -187,7 +198,9 @@ export async function readScopedContent(fetchAsset, url, method, responseType, d
   } finally {
     clearTimeout(timer);
   }
-  throw new LaunchResourceError('source_download_timeout', 'The download is taking longer than expected. Retry or go back.');
+  throw new LaunchResourceError('source_download_timeout', phase === 'queued'
+    ? 'The source is still queued behind other downloads. You can go back and try again later.'
+    : 'The download is taking longer than expected. Retry or go back.');
 }
 
 async function installCore(launch, emulator) {
@@ -447,8 +460,10 @@ function startBridge() {
           if (download) emulator.downloadFile = async (url, progress, absolute, options) => {
             if (url !== launch.romUrl) return download(url, progress, absolute, options);
             try {
-              return await readScopedContent(fetchAsset, url, options.method, options.responseType, () => {
-                send('startupProgress', undefined, { phase: 'downloading' });
+              return await readScopedContent(fetchAsset, url, options.method, options.responseType, phase => {
+                // Older embedders only recognize the downloading phase.
+                if (phase === 'queued') send('startupProgress', undefined, { phase: 'downloading' });
+                send('startupProgress', undefined, { phase });
               });
             } catch (error) {
               reject(error);

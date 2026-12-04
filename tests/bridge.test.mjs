@@ -550,3 +550,21 @@ test('preparation waits are bounded but a successful transfer keeps flowing', as
   t.mock.timers.tick(44_000);
   await timeout;
 });
+
+test('scoped preparation distinguishes the provider queue from active downloading', async t => {
+  const {readScopedContent} = await import('../assets/player.mjs');
+  t.mock.timers.enable({apis:['setTimeout']});
+  const phases = [];
+  const answers = [
+    Response.json({error:{code:'source_queued'}},{status:503,headers:{'Retry-After':'1'}}),
+    Response.json({error:{code:'preparing'}},{status:503,headers:{'Retry-After':'1'}}),
+    new Response('ready'),
+  ];
+  const result = readScopedContent(async () => answers.shift(), 'https://ether.example/launch/payload', 'GET', 'text', phase => phases.push(phase));
+  for (let i=0; i<2; i++) {
+    await new Promise(resolve=>setImmediate(resolve));
+    t.mock.timers.tick(1000);
+  }
+  assert.deepEqual(phases,['queued','downloading']);
+  assert.equal((await result).data,'ready');
+});

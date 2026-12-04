@@ -114,7 +114,7 @@ test("an exact title defers unknown files until scoped Play bytes", t => {
     sources:{resolve(request:any) {
       assert.equal(request.kind,"indexer_search");
       return {candidates:[
-        {title:"A Game (USA).sfc",torrentRef:"opaque",indexer:"Fixture"},
+        {title:"A Game (USA).sfc",torrentRef:"opaque",indexer:"Fixture",size:512*1024},
       ]};
     }},
   }});
@@ -155,14 +155,20 @@ test("a known-cached pack beats an uncached standalone with the exact title", t=
   assert.deepEqual(checked,["cached"]);
 });
 
-test("a failed ticket can exclude its selected candidate on a fresh launch", t=>{
+test("a failed ticket waits for a ready alternate without replacing the queued choice", t=>{
   const store=new Map<string,string>();
-  const original=Object.getOwnPropertyDescriptor(globalThis,"ether");
+  let alternateReady = false;
+  const original = Object.getOwnPropertyDescriptor(globalThis,"ether");
   Object.defineProperty(globalThis,"ether",{configurable:true,value:{
     kv:{get:(key:string)=>store.get(key),put:(key:string,value:string)=>store.set(key,value)},
     sources:{resolve(request:any) {
+      if (request.kind === "release_files") {
+        assert(alternateReady);
+        assert.equal(request.candidate.torrentRef,"second");
+        return {candidates:[{cached:true,files:[{path:"A Game (USA).sfc"}]}]};
+      }
       assert.equal(request.kind,"indexer_search");
-      return {candidates:[{title:"A Game",torrentRef:"first"},{title:"A Game",torrentRef:"second"}]};
+      return {candidates:[{title:"A Game",torrentRef:"first",size:512*1024},{title:"A Game",torrentRef:"second",cached:alternateReady,size:512*1024}]};
     }},
   }});
   t.after(()=>{
@@ -170,8 +176,12 @@ test("a failed ticket can exclude its selected candidate on a fresh launch", t=>
     else Reflect.deleteProperty(globalThis,"ether");
   });
   const first=resolveIndexed("title","A Game",snes);
-  const second=resolveIndexed("title","A Game",snes,first?.release.candidateRef);
   assert.equal(first?.release.torrentRef,"first");
+  assert.equal(resolveIndexed("title","A Game",snes,first?.release.candidateRef),undefined);
+  assert.equal(resolveIndexed("title","A Game",snes)?.identity,first?.identity);
+
+  alternateReady = true;
+  const second=resolveIndexed("title","A Game",snes,first?.release.candidateRef);
   assert.equal(second?.release.torrentRef,"second");
   assert.notEqual(first?.identity,second?.identity);
   assert.equal(resolveIndexed("title","A Game",snes)?.identity,second?.identity);
@@ -186,7 +196,7 @@ test("an inspected pack with no target member cannot be saved as an unknown-file
     kv:{get:()=>null,put(){}},
     sources:{resolve(request:any) {
       if (request.kind === "indexer_search") return {candidates:[
-        {title:standAlone,torrentRef:"uncached"},
+        {title:standAlone,torrentRef:"uncached",size:4*1024*1024},
         {title:pack,torrentRef:"pack",cached:true},
       ]};
       assert.equal(request.candidate.torrentRef,"pack");
@@ -216,7 +226,7 @@ test("an indexer scene title may omit punctuation but still needs a verified pla
     sources:{resolve(request:any) {
       assert.equal(request.kind,"indexer_search");
       return {candidates:[
-        {title:"Mario Vs Donkey Kong MiniLand Mayhem v1.2 USA MULTi3 NDS DSi-PUSSYCAT",torrentRef:"scene"},
+        {title:"Mario Vs Donkey Kong MiniLand Mayhem v1.2 USA MULTi3 NDS DSi-PUSSYCAT",torrentRef:"scene",size:12*1024*1024},
       ]};
     }},
   }});
@@ -250,10 +260,14 @@ test("the observed SNES collection cannot become an alternate for NES", t=>{
       release:{fileSelector:{title:"donkey kong 3"},torrentRef:"foreign"},
     }),put(){}},
     sources:{resolve(request:any) {
+      if (request.kind==="release_files") {
+        assert.equal(request.candidate.torrentRef,"nes");
+        return {candidates:[{cached:true,files:[{path:"Donkey Kong 3 (USA).nes"}]}]};
+      }
       assert.equal(request.kind,"indexer_search");
       return {candidates:[
-        {title:"FGC: Super Nintendo Entertainment System ROMs - No-Intro 2012-01",torrentRef:"foreign"},
-        {title:"FGC: Nintendo Entertainment System ROMs - No-Intro 2011-10-27",torrentRef:"nes"},
+        {title:"FGC: Super Nintendo Entertainment System ROMs - No-Intro 2012-01",torrentRef:"foreign",cached:true},
+        {title:"FGC: Nintendo Entertainment System ROMs - No-Intro 2011-10-27",torrentRef:"nes",cached:true},
       ]};
     }},
   }});
@@ -264,4 +278,26 @@ test("the observed SNES collection cannot become an alternate for NES", t=>{
   const selected = resolveIndexed("title","Donkey Kong 3",nes);
   assert.equal(selected?.release.torrentRef,"nes");
   assert.equal(resolveIndexed("title","Donkey Kong 3",nes,selected?.release.candidateRef),undefined);
+});
+
+test("an uncached pack, an oversized individual release, and an unknown size cannot be queued", t=>{
+  const original=Object.getOwnPropertyDescriptor(globalThis,"ether");
+  Object.defineProperty(globalThis,"ether",{configurable:true,value:{
+    kv:{get:()=>null,put(){ throw new Error("An uncached unbounded candidate was selected"); }},
+    sources:{resolve(request:any) {
+      assert.equal(request.kind,"indexer_search");
+      return {candidates:[
+        {title:"No Intro Nintendo DS Decrypted ROMs 0001-6308",torrentRef:"pack",size:10*1024**3},
+        {title:"A Game",torrentRef:"oversized",size:1024**3},
+        {title:"A Game (ROM Set)",torrentRef:"small-pack",size:1024**2},
+        {title:"A Game",torrentRef:"unknown"},
+      ]};
+    }},
+  }});
+  t.after(()=>{
+    if (original) Object.defineProperty(globalThis,"ether",original);
+    else Reflect.deleteProperty(globalThis,"ether");
+  });
+  const nds={...snes,id:"nds",label:"Nintendo DS",extensions:["nds"]};
+  assert.equal(resolveIndexed("title","A Game",nds),undefined);
 });

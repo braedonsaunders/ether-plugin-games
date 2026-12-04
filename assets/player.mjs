@@ -288,6 +288,19 @@ function startBridge() {
     });
   };
 
+  function containCanvas(emulator) {
+    const canvas = emulator.canvas;
+    if (!canvas) return;
+    const update = () => {
+      const aspect = emulator.gameManager.getVideoDimensions?.('aspect') || canvas.width / canvas.height;
+      if (!Number.isFinite(aspect) || aspect <= 0) return;
+      canvas.style.setProperty('--ether-canvas-aspect', String(aspect));
+      canvas.classList.add('ether-contained-canvas');
+    };
+    update();
+    canvas.addEventListener('resize', update);
+  }
+
   function boot(sram, muted, resumeState) {
     return new Promise((resolve, reject) => {
       const fetchAsset = window.fetch.bind(window);
@@ -319,8 +332,22 @@ function startBridge() {
       stylesheet.textContent = `
         .ejs_start_button { display: none !important; }
         .ejs_menu_bar, .ejs_virtualGamepad_open { display: none !important; }
+        .ejs_canvas_parent { position: relative; }
+        .ejs_canvas.ether-contained-canvas {
+          position: absolute;
+          top: 50%;
+          left: 50%;
+          width: min(100%, calc(100vh * var(--ether-canvas-aspect)));
+          width: min(100%, calc(100dvh * var(--ether-canvas-aspect)));
+          height: auto;
+          aspect-ratio: var(--ether-canvas-aspect);
+          object-fit: contain;
+          object-position: center;
+          transform: translate(-50%, -50%);
+        }
       `;
       document.head.append(stylesheet);
+      const touch = navigator.maxTouchPoints > 0 || window.matchMedia?.('(any-pointer: coarse)').matches;
       const bios = Object.fromEntries(launch.bios.filter(file => file.url).map(file => ['/data/system/' + file.name, file.url]));
       Object.assign(window, {
         EJS_player: '#' + display.id,
@@ -328,7 +355,9 @@ function startBridge() {
         EJS_gameUrl: launch.romUrl,
         EJS_gameName: launch.name ?? 'Game',
         EJS_pathtodata: launch.runtime.dataUrl,
-        EJS_defaultOptions: launch.coreOptions,
+        EJS_defaultOptions: touch
+          ? { ...launch.coreOptions, 'virtual-gamepad': 'enabled' }
+          : launch.coreOptions,
         EJS_externalFiles: bios,
         EJS_disableAutoLang: false,
         EJS_disableDatabases: true,
@@ -390,6 +419,7 @@ function startBridge() {
             emulator.gameManager.loadSaveFiles();
           }
           const reveal = () => {
+            containCanvas(emulator);
             display.style.visibility = '';
             if (muted || resumeState) emulator.setVolume(muted ? 0 : 0.5);
             display.focus?.({ preventScroll: true });

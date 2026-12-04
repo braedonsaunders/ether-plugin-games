@@ -82,6 +82,7 @@
             {
               "key": "system",
               "label": "Platform",
+              "labelPlural": "platforms",
               "role": "system",
               "container": true,
               "media": "video",

@@ -5,7 +5,7 @@ const nonce = 'a'.repeat(32);
 const parentOrigin = 'https://client.example';
 const protocol = 'ether.clientLaunch';
 
-async function player(t, framed, handleFetch, resume, prefetchOnly, loadROM = false, webKitGambatte = false) {
+async function player(t, framed, handleFetch, resume, prefetchOnly, loadROM = false, webKitGambatte = false, touchPoints = 0) {
   const outbound = [];
   const inputs = [];
   const requests = [];
@@ -28,8 +28,11 @@ async function player(t, framed, handleFetch, resume, prefetchOnly, loadROM = fa
     style: {},
     getBoundingClientRect: () => ({left: 348, top: 12, width: 42, height: 42}),
   };
+  const canvasStyle = new Map();
+  const canvasClass = new Set();
   const emulator = {
     gameManager: manager,
+    canvas: { width:160, height:144, style:{setProperty:(key, value) => canvasStyle.set(key, value)}, classList:{add:value => canvasClass.add(value)}, addEventListener() {} },
     isSafari: webKitGambatte,
     Module: {AL:{currentCtx:{sources:[{gain:{context:{
       state:'suspended', resume: async () => { canAdvance = true; },
@@ -109,7 +112,7 @@ async function player(t, framed, handleFetch, resume, prefetchOnly, loadROM = fa
   };
   for (const [key, value] of Object.entries({
     window, parent, document, fetch,
-    navigator: { getGamepads() { throw new DOMException('Denied by embedder', 'SecurityError'); } },
+    navigator: { maxTouchPoints: touchPoints, getGamepads() { throw new DOMException('Denied by embedder', 'SecurityError'); } },
     setInterval: (callback, delay) => { intervals.set(delay, callback); return delay; },
     clearInterval: delay => { intervals.delete(delay); },
   })) {
@@ -126,6 +129,7 @@ async function player(t, framed, handleFetch, resume, prefetchOnly, loadROM = fa
   };
   const settle = () => new Promise(resolve => setImmediate(() => setImmediate(resolve)));
   return { outbound, inputs, requests, launch, send, settle, shoulder, styles, surface, restored, intervals, mounted,
+    loaderOptions: () => window.EJS_defaultOptions, canvasStyle, canvasClass,
     startCount: () => starts, keyEvent: (type, event) => listeners.get(type)(event),
     setState: bytes => { state = bytes; } };
 }
@@ -425,4 +429,16 @@ test('a stalled WebKit launch waits for trusted activation before arming saves',
   for (let i=0; i<6 && outbound.at(-1).type!=='ready'; i++) await settle();
   assert.equal(outbound.at(-1).type,'ready');
   assert(intervals.has(15_000));
+});
+
+
+test('touch capability enables the touch pad even with a desktop user agent', async t => {
+  const { send, settle, loaderOptions, outbound, canvasStyle, canvasClass } =
+    await player(t, true, undefined, undefined, false, false, false, 5);
+  send({type: 'init', id: 'init', payload: {muted: true}});
+  await settle();
+  assert.equal(loaderOptions()['virtual-gamepad'], 'enabled');
+  assert.equal(Number(canvasStyle.get('--ether-canvas-aspect')), 160 / 144);
+  assert(canvasClass.has('ether-contained-canvas'));
+  assert(outbound.some(event => event.type === 'ready'));
 });

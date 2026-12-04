@@ -176,3 +176,57 @@ test("a failed ticket can exclude its selected candidate on a fresh launch", t=>
   assert.notEqual(first?.identity,second?.identity);
   assert.equal(resolveIndexed("title","A Game",snes)?.identity,second?.identity);
 });
+
+test("an inspected pack with no target member cannot be saved as an unknown-file fallback", t=>{
+  const title = "Donkey Kong Country 2: Diddy's Kong Quest";
+  const standAlone = "Donkey Kong Country 2:Diddy\\'s Kong Quest";
+  const pack = "FGC: Nintendo Game Boy Advance ROMs - No-Intro 2012-01-27";
+  const original = Object.getOwnPropertyDescriptor(globalThis,"ether");
+  Object.defineProperty(globalThis,"ether",{configurable:true,value:{
+    kv:{get:()=>null,put(){}},
+    sources:{resolve(request:any) {
+      if (request.kind === "indexer_search") return {candidates:[
+        {title:standAlone,torrentRef:"uncached"},
+        {title:pack,torrentRef:"pack",cached:true},
+      ]};
+      assert.equal(request.candidate.torrentRef,"pack");
+      return {candidates:[{files:[
+        {path:"fgc-gba/roms/Donkey Kong Country (USA).zip",members:[
+          {path:"Donkey Kong Country (USA).gba"},
+        ]},
+      ]}]};
+    }},
+  }});
+  t.after(()=>{
+    if (original) Object.defineProperty(globalThis,"ether",original);
+    else Reflect.deleteProperty(globalThis,"ether");
+  });
+  const gba = {...snes,id:"gba",label:"Game Boy Advance",extensions:["gba"]};
+  const selected = resolveIndexed("title",title,gba);
+  assert.equal(selected?.release.torrentRef,"uncached");
+  assert.deepEqual(selected?.release.fileSelector?.alternateTitles,["donkey kong country 2","donkey kong country 2 diddys kong quest"]);
+  assert.equal(resolveIndexed("title",title,gba,selected?.release.candidateRef),undefined);
+});
+
+test("an indexer scene title may omit punctuation but still needs a verified platform file", t=>{
+  const nds = {...snes,id:"nds",label:"Nintendo DS",extensions:["nds"]};
+  const original = Object.getOwnPropertyDescriptor(globalThis,"ether");
+  Object.defineProperty(globalThis,"ether",{configurable:true,value:{
+    kv:{get:()=>null,put(){}},
+    sources:{resolve(request:any) {
+      assert.equal(request.kind,"indexer_search");
+      return {candidates:[
+        {title:"Mario Vs Donkey Kong MiniLand Mayhem v1.2 USA MULTi3 NDS DSi-PUSSYCAT",torrentRef:"scene"},
+      ]};
+    }},
+  }});
+  t.after(()=>{
+    if (original) Object.defineProperty(globalThis,"ether",original);
+    else Reflect.deleteProperty(globalThis,"ether");
+  });
+  const release = resolveIndexed("title","Mario vs. Donkey Kong: Mini-Land Mayhem!",nds);
+  assert.equal(release?.release.torrentRef,"scene");
+  assert.deepEqual(release?.release.fileSelector?.extensions,["nds"]);
+  assert.deepEqual(release?.release.fileSelector?.alternateTitles,["mario vs donkey kong miniland mayhem"]);
+  assert.equal(selectFile([{path:"Mario vs. Donkey Kong.nds"}],"Mario vs. Donkey Kong: Mini-Land Mayhem!",nds),undefined);
+});

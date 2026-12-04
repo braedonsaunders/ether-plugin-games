@@ -6,12 +6,12 @@ type SourceCandidate = {
   files?:ListedFile[]; usenetCheck?:{available:boolean;playbackFailed?:boolean};
 };
 
-type DeferredSelector = {title:string;extensions:string[];preferredTags:string[];excludedTags:string[]};
+type DeferredSelector = {title:string;alternateTitles?:string[];extensions:string[];preferredTags:string[];excludedTags:string[]};
 const deferredPreferredTags = ["usa","world","europe","en"];
 const deferredExcludedTags = ["beta","proto","prototype","demo","trad","traduction","hack","trainer","bootleg","homebrew"];
 
 export type Selection = {
-  filename:string; identity:string;
+  filename:string; identity:string; selectionVersion?:number;
   release:{candidateRef?:string;fileSelector?:DeferredSelector;nzbRef?:string;torrentRef?:string;infoHash?:string;file?:string;member?:string;zipMemberExtension?:string;archiveMemberExtensions?:string[];fileCount?:number;maxBytes:number};
 };
 
@@ -33,6 +33,9 @@ const consoleAliases:Record<string,string[]> = {
   sms:["master system","sms"],
   vb:["virtual boy","virtualboy"],
   ps1:["playstation","psx","ps1"],
+  atari2600:["atari 2600","a2600"],
+  atari7800:["atari 7800","a7800"],
+  mame2003plus:["mame 2003 plus","mame2003plus"],
 };
 
 function normalize(text:string):string {
@@ -54,7 +57,13 @@ function releaseStem(value:string, system:System, isFile:boolean) {
 }
 
 function cleanName(value:string, system:System, stripExtension:boolean) {
-  const stem = releaseStem(value,system,stripExtension);
+  let stem = releaseStem(value,system,stripExtension);
+  // Scene names can end in a platform and release-group marker. Remove
+  // that metadata only when the platform is valid for the requested title.
+  if (!stripExtension && system.id === "nds") {
+    stem = stem.replace(/(?:[ ._-]+(?:nds|dsi)){1,2}-[a-z0-9]+$/i,"")
+      .replace(/(?:[ ._-]+(?:v\d+(?:\.\d+)+|multi\d+|usa|europe|japan))+$/i,"");
+  }
   const withTags = normalize(stem.replace(/\([^)]*\)|\[[^\]]*\]/g," "));
   const aliases = (consoleAliases[system.id] || []).map(normalize).sort((a,b)=>b.length-a.length);
   // Only trim suffixes. A title that happens to contain a platform or locale
@@ -66,13 +75,32 @@ function cleanName(value:string, system:System, stripExtension:boolean) {
   return result;
 }
 
+const numerals:Record<string,string> = {ii:"2",iii:"3",iv:"4",v:"5",vi:"6",vii:"7",viii:"8",ix:"9",x:"10"};
+
+function titleNames(title:string) {
+  const full = normalize(title);
+  const base = normalize(title.split(/[:：]/,1)[0]);
+  // A numbered main title can identify a release whose file omits its
+  // subtitle. Unnumbered main titles often describe several different games.
+  const names = base !== full && / (?:[0-9]+|[ivx]+)$/.test(base) ? [full,base] : [full];
+  return [...new Set([
+    ...names, ...names.map(name=>name.replace(/ ([ivx]+)\b/g,(match,number)=>numerals[number] ? " "+numerals[number] : match)),
+    normalize(title.replace(/(\p{L})[-'’](?=\p{L})/gu,"$1")),
+  ])];
+}
+
+function matchTitle(name:string,title:string) {
+  const names = titleNames(title);
+  const canonical = name.replace(/ ([ivx]+)\b/g,(match,number)=>numerals[number] ? " "+numerals[number] : match);
+  return names.some(expected=>canonical.replace(/ /g,"")===expected.replace(/ /g,""));
+}
+
 function matchesName(value:string,title:string,system:System,stripExtension:boolean):boolean {
   if (!value) return false;
   const stem = releaseStem(value,system,stripExtension);
-  const expected = normalize(title);
-  if (normalize(stem)===expected) return true;
+  if (normalize(stem)===normalize(title)) return true;
   if (wrongEditions.test(value)) return false;
-  return cleanName(value,system,stripExtension)===expected;
+  return matchTitle(cleanName(value,system,stripExtension),title);
 }
 
 function regionRank(filename:string) {
@@ -100,8 +128,13 @@ export function selectFile(files:ListedFile[],title:string,system:System) {
     matches.splice(0,matches.length,...matches.filter(match=>extension(match.filename)!=="iso"));
   }
   if (matches.length <= 1) return matches[0];
-  matches.sort((left,right)=>regionRank(right.filename)-regionRank(left.filename));
-  return regionRank(matches[0].filename) > regionRank(matches[1].filename) ? matches[0] : undefined;
+  const rank = (name:string) => {
+    const plain = cleanName(name,system,true);
+    const rankedTitle = normalize(title).replace(/ /g,"");
+    return (plain.replace(/ /g,"")===rankedTitle ? 10 : 0) + regionRank(name);
+  };
+  matches.sort((left,right)=>rank(right.filename)-rank(left.filename));
+  return rank(matches[0].filename) > rank(matches[1].filename) ? matches[0] : undefined;
 }
 
 
@@ -147,7 +180,7 @@ function selectionKey(id:string):string {return "indexed/source/"+id;}
 export function cachedSelection(id:string, excluded = ""):Selection | undefined {
   try {
     const selected = JSON.parse(ether.kv.get(selectionKey(id)) || "null") as Selection | null;
-    if (!selected) return undefined;
+    if (!selected || selected.release.fileSelector && selected.selectionVersion !== 2) return undefined;
     selected.release.candidateRef ||= candidateRef(selected.release);
     return selected.release.candidateRef !== excluded ? selected : undefined;
   } catch { return undefined; }
@@ -182,7 +215,11 @@ export function resolveIndexed(id:string,title:string,system:System,excluded = "
   let deferred:Omit<Selection,"identity"> | undefined;
   let deferredRank = 0;
   const base = title.split(/[:：]/,1)[0].trim();
-  const queries = [title,...(base!==title && base.length>=6 ? [base] : []),system.label+" No-Intro"];
+  const plain = normalize(title);
+  const platformQuery = system.id === "mame2003plus" ? "MAME 2003 Plus ROM Set" : system.label+" No-Intro";
+  const queries = [...new Set([title,...(base!==title && base.length>=6 ? [base] : []),platformQuery,
+    ...(plain !== normalize(base) ? [plain] : []),
+  ])];
   for (const query of queries) {
     const search = directSearch(query);
     const likely:SourceCandidate[] = [];
@@ -222,17 +259,18 @@ export function resolveIndexed(id:string,title:string,system:System,excluded = "
       const exact = matchesName(name,title,system,false);
       const maxBytes = ["ps1","pcecd","arcade","mame2003plus"].includes(system.id) ? discLimit : cartridgeLimit;
       const hasTorrent = candidate.torrentRef || candidate.infoHash;
-      const canDefer = system.extensions.length && hasTorrent && (exact || looksLikePack(name,system));
+      const canDefer = system.extensions.length && hasTorrent && !knownCached(candidate) && (exact || looksLikePack(name,system));
       const candidateRank = exact ? 2 : 1;
       if (canDefer && candidateRank > deferredRank) {
         deferredRank = candidateRank;
-        const fileSelector = {title:normalize(title),extensions:system.extensions,preferredTags:deferredPreferredTags,excludedTags:deferredExcludedTags};
+        const [primary,...alternateTitles] = titleNames(title);
+        const fileSelector = {title:primary,...(alternateTitles.length && {alternateTitles}),extensions:system.extensions,preferredTags:deferredPreferredTags,excludedTags:deferredExcludedTags};
         deferred = {
           filename:title+"."+system.extensions[0],
           release:{torrentRef:candidate.torrentRef,infoHash:candidate.infoHash,fileSelector,maxBytes,candidateRef:candidateRef(candidate)},
         };
       }
-      if (canDefer && !knownCached(candidate)) {
+      if (canDefer) {
         logSource("Release listing deferred",{name,indexer:candidate.indexer,reason:"not_known_cached"});
         continue;
       }
@@ -307,7 +345,7 @@ export function resolveIndexed(id:string,title:string,system:System,excluded = "
     }
   }
   if (deferred) {
-    const result = {...deferred,identity:selectionIdentity(deferred.release)};
+    const result = {...deferred,selectionVersion:2,identity:selectionIdentity(deferred.release)};
     ether.kv.put(selectionKey(id),JSON.stringify(result));
     logSource("Release selected",{title,reason:"deferred_file_match"});
     return result;

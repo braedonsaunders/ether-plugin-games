@@ -240,3 +240,25 @@ test("the rc.64 GBA pack selects the logged regional member with its subtitle om
     {path:file,members:[{path:member}]},
   ],"Donkey Kong Country 2: Diddy's Kong Quest",gba), {file,member,filename:member});
 });
+
+test("the observed SNES collection cannot become an alternate for NES", t=>{
+  const nes = {...snes,id:"nes",label:"Nintendo Entertainment System",extensions:["nes"]};
+  const original = Object.getOwnPropertyDescriptor(globalThis,"ether");
+  Object.defineProperty(globalThis,"ether",{configurable:true,value:{
+    kv:{get:()=>null,put(){}},
+    sources:{resolve(request:any) {
+      assert.equal(request.kind,"indexer_search");
+      return {candidates:[
+        {title:"FGC: Super Nintendo Entertainment System ROMs - No-Intro 2012-01",torrentRef:"foreign"},
+        {title:"FGC: Nintendo Entertainment System ROMs - No-Intro 2011-10-27",torrentRef:"nes"},
+      ]};
+    }},
+  }});
+  t.after(()=>{
+    if (original) Object.defineProperty(globalThis,"ether",original);
+    else Reflect.deleteProperty(globalThis,"ether");
+  });
+  const selected = resolveIndexed("title","Donkey Kong 3",nes);
+  assert.equal(selected?.release.torrentRef,"nes");
+  assert.equal(resolveIndexed("title","Donkey Kong 3",nes,selected?.release.candidateRef),undefined);
+});

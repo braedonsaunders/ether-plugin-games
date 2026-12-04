@@ -23,7 +23,7 @@ const releaseTags = /\b(?:rom|roms|retail|verified|repack|proper|no[ .-]?intro|r
 
 const consoleAliases:Record<string,string[]> = {
   nes:["nes","famicom","nintendo entertainment system"],
-  snes:["snes","sfc","super famicom","super nintendo"],
+  snes:["snes","sfc","super famicom","super nintendo","super nintendo entertainment system"],
   gb:["game boy","gameboy"],
   gbc:["gbc","game boy color","gameboy color"],
   gba:["gba","game boy advance","gameboy advance"],
@@ -164,10 +164,22 @@ function directSearch(query:string) {
 }
 
 function looksLikePack(name:string, system:System) {
+  if (!/\b(?:no[ .-]?intro|redump|rom[ .-]*set|complete[ .-]*(?:set|collection)|full[ .-]*(?:set|collection))\b/i.test(name)) return false;
   const words = " "+normalize(name)+" ";
-  const aliases = [system.label, ...(consoleAliases[system.id] || [])];
-  return /\b(?:no[ .-]?intro|redump|rom[ .-]*set|complete[ .-]*(?:set|collection)|full[ .-]*(?:set|collection))\b/i.test(name) &&
-    aliases.some(alias=>words.includes(" "+normalize(alias)+" "));
+  const aliases = [system.label, ...(consoleAliases[system.id] || [])].map(alias=>" "+normalize(alias)+" ");
+  return aliases.some(alias=>{
+    // A short platform name inside a larger platform name is not its own
+    // mention. This still permits a set with separate mentions of both.
+    let remaining = words;
+    for (const [id,others] of Object.entries(consoleAliases)) {
+      if (id===system.id) continue;
+      for (const other of others) {
+        const foreign = " "+normalize(other)+" ";
+        if (foreign!==alias && foreign.includes(alias)) remaining=remaining.replaceAll(foreign," ");
+      }
+    }
+    return remaining.includes(alias);
+  });
 }
 
 function sources(query:object):SourceCandidate[] {

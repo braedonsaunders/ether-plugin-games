@@ -2,17 +2,18 @@ import type {System} from "./systems";
 
 type ListedFile = {path:string; size?:number; members?:ListedFile[]};
 type SourceCandidate = {
-  title?:string; cached?:boolean; nzbRef?:string; torrentRef?:string; infoHash?:string; fileCount?:number;
+  title?:string; indexer?:string; cached?:boolean; nzbRef?:string; torrentRef?:string; infoHash?:string; fileCount?:number;
   files?:ListedFile[]; usenetCheck?:{available:boolean;playbackFailed?:boolean};
 };
 
 export type Selection = {
   filename:string; identity:string;
-  release:{nzbRef?:string;torrentRef?:string;infoHash?:string;file:string;member?:string;zipMemberExtension?:string;fileCount?:number;maxBytes:number};
+  release:{nzbRef?:string;torrentRef?:string;infoHash?:string;file:string;member?:string;zipMemberExtension?:string;archiveMemberExtensions?:string[];fileCount?:number;maxBytes:number};
 };
 
 const cartridgeLimit = 64 * 1024 * 1024;
 const discLimit = 768 * 1024 * 1024;
+const archiveExtensions = ["zip","7z","rar"];
 const wrongEditions = /\b(?:beta|proto(?:type)?|demo|trad(?:uction)?|hack|trainer|bootleg|homebrew)\b/i;
 const releaseTags = /\b(?:rom|roms|retail|verified|repack|proper|no[ .-]intro|redump|usa|europe|japan|world|eng|english|rev[ .-]?[a-z0-9]+)\b/gi;
 
@@ -42,8 +43,14 @@ function extension(path:string):string {
   return (fileName(path).split(".").pop() || "").toLowerCase();
 }
 
+function releaseStem(value:string, system:System, isFile:boolean) {
+  if (isFile) return fileName(value).replace(/\.[^.]+$/,"");
+  const ext = extension(value);
+  return [...archiveExtensions,...system.extensions].includes(ext) ? value.slice(0,-ext.length-1) : value;
+}
+
 function cleanName(value:string, system:System, stripExtension:boolean) {
-  const stem = stripExtension ? fileName(value).replace(/\.[^.]+$/,"") : value.replace(/\.(zip|rar|7z)$/i,"");
+  const stem = releaseStem(value,system,stripExtension);
   const withTags = normalize(stem.replace(/\([^)]*\)|\[[^\]]*\]/g," "));
   const aliases = (consoleAliases[system.id] || []).map(normalize).sort((a,b)=>b.length-a.length);
   // Only trim suffixes. A title that happens to contain a platform or locale
@@ -57,7 +64,7 @@ function cleanName(value:string, system:System, stripExtension:boolean) {
 
 function matchesName(value:string,title:string,system:System,stripExtension:boolean):boolean {
   if (!value) return false;
-  const stem = stripExtension ? fileName(value).replace(/\.[^.]+$/,"") : value.replace(/\.(zip|rar|7z)$/i,"");
+  const stem = releaseStem(value,system,stripExtension);
   const expected = normalize(title);
   if (normalize(stem)===expected) return true;
   if (wrongEditions.test(value)) return false;
@@ -85,7 +92,14 @@ export function selectFile(files:ListedFile[],title:string,system:System) {
   if (system.id==="ps1" && matches.some(match=>extension(match.filename)==="iso")) {
     matches.splice(0,matches.length,...matches.filter(match=>extension(match.filename)!=="iso"));
   }
-  return matches.length===1 ? matches[0] : undefined;
+  if (matches.length <= 1) return matches[0];
+  const preferred = matches.filter(match=>/\((?:USA|World)\)/i.test(match.filename));
+  if (preferred.length === 1) return preferred[0];
+  if (preferred.length > 1) {
+    const usa = preferred.filter(match=>/\(USA\)/i.test(match.filename));
+    if (usa.length === 1) return usa[0];
+  }
+  return undefined;
 }
 
 export function selectSingleZIP(files:ListedFile[],title:string,system:System) {
@@ -96,6 +110,38 @@ export function selectSingleZIP(files:ListedFile[],title:string,system:System) {
   if (archives.length !== 1) return undefined;
   const file = archives[0].path;
   return {file,filename:fileName(file).replace(/\.zip$/i,"."+ext),zipMemberExtension:ext};
+}
+
+function logSource(message:string, details:object) {
+  ether.log?.("info",message+" "+JSON.stringify(details));
+}
+
+function sourceFailure(error:unknown) {
+  const message = String((error as Error)?.message || "").toLowerCase();
+  if (/not.cached|not_cached|not cached/.test(message)) return "not_cached";
+  if (/timeout|deadline|timed.out/.test(message)) return "timed_out";
+  if (/too.large|limit|quota/.test(message)) return "over_limit";
+  if (/unavailable|no.match|not found/.test(message)) return "not_available";
+  return "request_failed";
+}
+
+function directSearch(query:string) {
+  const result = ether.sources.resolve({kind:"indexer_search",query,mediaKind:"games",timeoutMs:3500});
+  const candidates = Array.isArray(result?.candidates) ? result.candidates as SourceCandidate[] : [];
+  logSource("Release search", {
+    query,kind:"games",categories:[1000,4000],candidates:candidates.length,
+    indexers:(result?.indexers || []).slice(0,16).map((row:any)=>({
+      name:String(row.indexer || "").slice(0,64),status:row.status,count:row.results || 0,reason:row.reason,
+    })),
+  });
+  return candidates;
+}
+
+function looksLikePack(name:string, system:System) {
+  const words = " "+normalize(name)+" ";
+  const aliases = [system.label, ...(consoleAliases[system.id] || [])];
+  return /\b(?:no[ .-]intro|redump|rom[ .-]*set|complete[ .-]*(?:set|collection)|full[ .-]*(?:set|collection))\b/i.test(name) &&
+    aliases.some(alias=>words.includes(" "+normalize(alias)+" "));
 }
 
 function sources(query:object):SourceCandidate[] {
@@ -120,55 +166,114 @@ function hashSelection(text:string):string {
   return (a>>>0).toString(16).padStart(8,"0")+(b>>>0).toString(16).padStart(8,"0");
 }
 
+export class IndexedReleaseUnavailable extends Error {}
+
 export function resolveIndexed(id:string,title:string,system:System):Selection | undefined {
   const existing = cachedSelection(id);
   if (existing) return existing;
-  const search = sources({kind:"indexer_search",query:title,mediaKind:"games",timeoutMs:3500});
-  const likely = search.filter(candidate=>
-    candidate.nzbRef || candidate.torrentRef || candidate.infoHash,
-  ).sort((a,b)=>Number(matchesName(b.title||"",title,system,false))-Number(matchesName(a.title||"",title,system,false)));
-  const hashes = [...new Set(likely.flatMap(candidate=>candidate.infoHash ? [candidate.infoHash] : []))].slice(0,16);
-  const cached = new Set<string>();
-  if (hashes.length) {
-    try {
-      for (const candidate of sources({kind:"debrid_check",infoHashes:hashes})) {
-        if (candidate.infoHash && candidate.cached) cached.add(candidate.infoHash);
+  const tried = new Set<string>();
+  let matchingUncached = false;
+  const base = title.split(/[:：]/,1)[0].trim();
+  const queries = [title,...(base!==title && base.length>=6 ? [base] : []),system.label+" No-Intro"];
+  for (const query of queries) {
+    const search = directSearch(query);
+    const likely:SourceCandidate[] = [];
+    for (const [index,candidate] of search.entries()) {
+      const name = candidate.title || "";
+      const key = candidate.nzbRef || candidate.torrentRef || candidate.infoHash;
+      const eligible = matchesName(name,title,system,false) || looksLikePack(name,system);
+      if (key && eligible && !tried.has(key)) {
+        tried.add(key);
+        likely.push(candidate);
+      } else if (index < 12 && (!key || !eligible)) {
+        logSource("Release rejected",{
+          name:name.slice(0,140),indexer:candidate.indexer,reason:!key ? "no_reference" : "title_or_platform",
+        });
       }
-    } catch {}
-  }
-  // Prefer a reliable immediate open among releases with the same name
-  // match. An unverified or ambiguous release is never handed to the player.
-  likely.sort((a,b)=>{
-    const match = (candidate:SourceCandidate) => (matchesName(candidate.title||"",title,system,false) ? 2 : 0) +
+    }
+    const hashes = [...new Set(likely.flatMap(candidate=>candidate.infoHash ? [candidate.infoHash] : []))].slice(0,16);
+    const cached = new Set<string>();
+    if (hashes.length) {
+      try {
+        for (const candidate of sources({kind:"debrid_check",infoHashes:hashes})) {
+          if (candidate.infoHash && candidate.cached) cached.add(candidate.infoHash);
+        }
+      } catch {}
+    }
+    const rank = (candidate:SourceCandidate) =>
+      (matchesName(candidate.title||"",title,system,false) ? 2 : 0) +
       (candidate.infoHash && cached.has(candidate.infoHash) ? 1 : 0);
-    return match(b)-match(a);
-  });
-  for (const candidate of likely.slice(0,3)) {
-    if (!matchesName(candidate.title||"",title,system,false)) continue;
-    try {
-      let nzbRef:string|undefined;
-      if (candidate.nzbRef && !candidate.infoHash && !candidate.torrentRef) {
-        const [vaulted] = sources({kind:"nzb_request",nzbRef:candidate.nzbRef});
-        nzbRef = vaulted?.nzbRef;
-        if (!nzbRef) continue;
-        const [checked] = sources({kind:"usenet_check",nzbRef});
-        if (checked?.usenetCheck && (!checked.usenetCheck.available || checked.usenetCheck.playbackFailed)) continue;
+    likely.sort((a,b)=>rank(b)-rank(a));
+    for (const candidate of likely.slice(0,3)) {
+      const name = (candidate.title || "").slice(0,140);
+      let stage = "nzb_request";
+      try {
+        let nzbRef:string|undefined;
+        if (candidate.nzbRef && !candidate.infoHash && !candidate.torrentRef) {
+          const [vaulted] = sources({kind:"nzb_request",nzbRef:candidate.nzbRef});
+          nzbRef = vaulted?.nzbRef;
+          if (!nzbRef) {
+            logSource("Release rejected",{name,indexer:candidate.indexer,reason:"no_vault_reference"});
+            continue;
+          }
+          stage = "usenet_check";
+          const [checked] = sources({kind:"usenet_check",nzbRef});
+          if (checked?.usenetCheck && (!checked.usenetCheck.available || checked.usenetCheck.playbackFailed)) {
+            logSource("Release rejected",{name,indexer:candidate.indexer,reason:"usenet_unavailable"});
+            continue;
+          }
+        }
+        stage = "release_files";
+        const ref = nzbRef ? {nzbRef} : {torrentRef:candidate.torrentRef,infoHash:candidate.infoHash};
+        const filed = sources({kind:"release_files",candidate:ref})[0];
+        const files = filed?.files || [];
+        let selected:{file:string;member?:string;filename:string;archiveMemberExtensions?:string[]} | undefined = selectFile(files,title,system);
+        const archives = files.filter(file=>archiveExtensions.includes(extension(file.path)) && !file.members?.length);
+        // Inspect at most a few exact-title or recognized system archive names.
+        // A set that cannot be listed never falls back to unpacking an arbitrary member.
+        if (!selected && !nzbRef && system.extensions.length) {
+          const relevant = archives.filter(file=>matchesName(file.path,title,system,true) ||
+            looksLikePack(file.path,system) || archives.length===1);
+          const listed:ListedFile[] = [];
+          for (const file of relevant.slice(0,3)) {
+            try {
+              const [inspected] = sources({kind:"release_files",candidate:ref,archiveFile:file.path});
+              const archive = inspected?.files?.find(entry=>entry.path===file.path);
+              if (archive?.members?.length) listed.push(archive);
+            } catch (error) {
+              logSource("Archive listing unavailable",{name,indexer:candidate.indexer,reason:sourceFailure(error)});
+            }
+          }
+          selected = selectFile(listed,title,system);
+          const named = relevant.filter(file=>matchesName(file.path,title,system,true));
+          if (!selected && !listed.length && named.length===1 && matchesName(name,title,system,false)) {
+            const file = named[0].path;
+            selected = {file,filename:fileName(file).replace(/\.[^.]+$/,"."+system.extensions[0]),archiveMemberExtensions:system.extensions};
+          }
+        }
+        if (!selected) {
+          logSource("Release rejected",{
+            name,indexer:candidate.indexer,stage,files:files.length,
+            reason:files.length ? "no_unique_title_and_platform_member" : "file_list_unavailable",
+          });
+          continue;
+        }
+        const {filename,...paths} = selected;
+        const release = {
+          ...(nzbRef ? {nzbRef} : {torrentRef:filed.torrentRef || candidate.torrentRef,infoHash:filed.infoHash || candidate.infoHash}),
+          ...paths,...(filed.fileCount && {fileCount:filed.fileCount}),maxBytes:["ps1","pcecd","arcade","mame2003plus"].includes(system.id) ? discLimit : cartridgeLimit,
+        };
+        const found = {filename,identity:hashSelection(JSON.stringify(release)),release};
+        ether.kv.put(selectionKey(id),JSON.stringify(found));
+        logSource("Release selected",{name,indexer:candidate.indexer,file:filename.slice(0,140)});
+        return found;
+      } catch (error) {
+        const reason = sourceFailure(error);
+        if (stage === "release_files" && reason === "not_cached" && matchesName(name,title,system,false)) matchingUncached = true;
+        logSource("Release rejected",{name,indexer:candidate.indexer,stage,reason});
       }
-      const filed = nzbRef
-        ? sources({kind:"release_files",candidate:{nzbRef}})[0]
-        : sources({kind:"release_files",candidate:{torrentRef:candidate.torrentRef,infoHash:candidate.infoHash}})[0];
-      const files = filed?.files || [];
-      const selected = selectFile(files,title,system) || (!nzbRef && selectSingleZIP(files,title,system));
-      if (!selected) continue;
-      const {filename,...paths} = selected;
-      const release = {
-        ...(nzbRef ? {nzbRef} : {torrentRef:filed.torrentRef || candidate.torrentRef,infoHash:filed.infoHash || candidate.infoHash}),
-        ...paths,...(filed.fileCount && {fileCount:filed.fileCount}),maxBytes:["ps1","pcecd","arcade","mame2003plus"].includes(system.id) ? discLimit : cartridgeLimit,
-      };
-      const found = {filename,identity:hashSelection(JSON.stringify(release)),release};
-      ether.kv.put(selectionKey(id),JSON.stringify(found));
-      return found;
-    } catch {}
+    }
   }
+  if (matchingUncached) throw new IndexedReleaseUnavailable("A matching release was found, but debrid could not provide its files. Check your debrid service or try again later.");
   return undefined;
 }

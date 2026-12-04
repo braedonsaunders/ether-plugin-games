@@ -15,9 +15,10 @@ test("the release matcher accepts exact platform payloads and rejects ambiguous 
     {path:"archive.rar",members:[{path:"Files/A Game (USA).sfc"}]},
   ],"A Game",snes), {file:"archive.rar",member:"Files/A Game (USA).sfc",filename:"A Game (USA).sfc"});
   assert.equal(selectFile([
-    {path:"A Game (USA).sfc"},{path:"A Game (Europe).sfc"},
+    {path:"A Game (USA).sfc"},{path:"A Game (USA) (Rev 1).sfc"},
   ],"A Game",snes),undefined);
   assert.equal(selectFile([{path:"A Game (Beta).sfc"}],"A Game",snes),undefined);
+  assert.equal(selectFile([{path:"A Game (Europe).sfc"},{path:"A Game (USA).sfc"}],"A Game",snes)?.filename,"A Game (USA).sfc");
 });
 
 test("a vetted Usenet selection requests the vault once and reuses the saved selection", t => {
@@ -62,4 +63,53 @@ test("debrid can use an exact-title ZIP when the provider omits its internal lis
   assert.equal(selectSingleZIP([
     {path:"A Game (Europe).zip"}, {path:"A Game (USA).zip"},
   ],"A Game",snes),undefined);
+});
+
+test("source fallback searches a platform pack and selects one exact 7z member", t => {
+  const requests:any[] = [];
+  const messages:string[] = [];
+  const original=Object.getOwnPropertyDescriptor(globalThis,"ether");
+  Object.defineProperty(globalThis,"ether",{configurable:true,value:{
+    kv:{get:()=>null,put(){}},
+    log:(_level:string,message:string)=>messages.push(message),
+    sources:{resolve(request:any) {
+      requests.push(request);
+      if (request.kind==="indexer_search") return {
+        indexers:[{indexer:"Fixture",status:"answered",results:request.query.includes("No-Intro") ? 1 : 0}],
+        candidates:request.query.includes("No-Intro")
+          ? [{title:"Super Nintendo No-Intro ROM Set",indexer:"Fixture",torrentRef:"opaque"}] : [],
+      };
+      if (request.archiveFile) return {candidates:[{files:[
+        {path:"Super Nintendo No-Intro.7z",members:[{path:"A Game II.sfc"},{path:"USA/A Game (USA).sfc"}]},
+      ]}]};
+      return {candidates:[{files:[{path:"Super Nintendo No-Intro.7z"}]}]};
+    }},
+  }});
+  t.after(()=>{
+    if (original) Object.defineProperty(globalThis,"ether",original);
+    else Reflect.deleteProperty(globalThis,"ether");
+  });
+  const selected=resolveIndexed("title","A Game",snes);
+  assert.equal(selected?.release.file,"Super Nintendo No-Intro.7z");
+  assert.equal(selected?.release.member,"USA/A Game (USA).sfc");
+  assert.deepEqual(requests.filter(request=>request.kind==="indexer_search").map(request=>request.query),["A Game","Super Nintendo No-Intro"]);
+  assert(messages.some(message=>message.includes('"count":1')));
+});
+
+test("an indexer title with a plain ROM extension is accepted, but an uncached magnet is explained", t => {
+  const original=Object.getOwnPropertyDescriptor(globalThis,"ether");
+  Object.defineProperty(globalThis,"ether",{configurable:true,value:{
+    kv:{get:()=>null},
+    sources:{resolve(request:any) {
+      if (request.kind==="indexer_search") return {candidates:[
+        {title:"A Game (USA).sfc",torrentRef:"opaque",indexer:"Fixture"},
+      ]};
+      throw new Error("release is not cached");
+    }},
+  }});
+  t.after(()=>{
+    if (original) Object.defineProperty(globalThis,"ether",original);
+    else Reflect.deleteProperty(globalThis,"ether");
+  });
+  assert.throws(()=>resolveIndexed("title","A Game",snes),/debrid could not provide its files/);
 });

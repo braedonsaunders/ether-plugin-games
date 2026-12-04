@@ -1,6 +1,6 @@
 import {controller, systems} from "./systems";
 import {isHomebrewROM} from "./homebrew";
-import {cachedSelection,resolveIndexed} from "./indexed";
+import {cachedSelection,IndexedReleaseUnavailable,resolveIndexed} from "./indexed";
 import type {System} from "./systems";
 
 const version = "4.2.3";
@@ -216,8 +216,11 @@ function prepareIndexed(req:any, system:System) {
   if (cachedSelection(item.id)) return undefined;
   let selection;
   try {selection = resolveIndexed(item.id,item.title,system);}
-  catch {
-    rememberFailure(item.id,"source_unavailable","Could not search your configured indexers. Check Sources and try again.");
+  catch (error) {
+    const message = error instanceof IndexedReleaseUnavailable
+      ? error.message
+      : "Could not search your configured indexers. Check Sources and try again.";
+    rememberFailure(item.id,"source_unavailable",message);
     return {done:true};
   }
   const availability = selection ? "Matching release found" : "No matching release found";

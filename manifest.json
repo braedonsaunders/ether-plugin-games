@@ -64,16 +64,16 @@
             "experience": "watch",
             "tabs": [
               {
-                "key": "platforms",
-                "label": "Platforms",
-                "kind": "library",
-                "level": "system"
-              },
-              {
                 "key": "games",
                 "label": "Games",
                 "kind": "library",
                 "level": "game"
+              },
+              {
+                "key": "platforms",
+                "label": "Platforms",
+                "kind": "library",
+                "level": "system"
               }
             ],
             "card": "landscape"
@@ -221,7 +221,7 @@
           "id": "games",
           "title": "Games",
           "icon": "gamepad",
-          "libraryKind": "games",
+          "placement": "hidden",
           "pages": {
             "index": "screens/games.json",
             "system": ["screens/system.json", "screens/system-paged.json"]

@@ -20,8 +20,9 @@ to launch a title.
 
 1. Install the package. Open **Games** in Vela or **Games library** on the
    plugin page to load the enabled catalogues.
-2. In **Integrations**, find Wikidata, Homebrew Hub and NESdev under
-   **Catalogues → Games**. IGDB and RAWG setup is under **Metadata**.
+2. In **Integrations**, find the Wikidata, Homebrew Hub and NESdev cards
+   under **Catalogues**. Set up IGDB and RAWG under **Metadata**. The Games
+   plugin's own settings contain the scan schedule.
 3. To add local files, grant Games read access to each ROM folder and choose
    **Scan ROM folders** on the plugin page. Arrange ambiguous formats by
    platform, for example `ROMs/nes/` or `ROMs/ps1/`. Keep any required

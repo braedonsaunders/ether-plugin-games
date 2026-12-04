@@ -227,7 +227,7 @@ export function resolveIndexed(id:string,title:string,system:System):Selection |
         const ref = nzbRef ? {nzbRef} : {torrentRef:candidate.torrentRef,infoHash:candidate.infoHash};
         const filed = sources({kind:"release_files",candidate:ref})[0];
         const files = filed?.files || [];
-        const uncached = !nzbRef && filed?.cached === false && files.length === 0;
+        const uncached = !nzbRef && !!filed && !filed.cached && files.length === 0;
         if (uncached && matchesName(name,title,system,false)) matchingUncached = true;
         let selected:{file:string;member?:string;filename:string;archiveMemberExtensions?:string[]} | undefined = selectFile(files,title,system);
         const archives = files.filter(file=>archiveExtensions.includes(extension(file.path)) && !file.members?.length);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { positionControls, reservedRects, touchControlLayout } from '../assets/touch-layout.mjs';
+import { positionControls, reservedRects, touchControlLayout, touchRegions, placeTouchControls } from '../assets/touch-layout.mjs';
 
 const viewport = {width: 730, height: 320};
 const menu = {x: 660, y: 0, width: 70, height: 54};
@@ -69,4 +69,50 @@ test('replacement layout and clearing both restore stock control styles', t => {
   layout.update([]);
   frames.shift()();
   assert.deepEqual(style,{translate:'',transitionProperty:'',visibility:''});
+});
+
+test('portrait phone and tablet keep the full framebuffer above all controls', () => {
+  for (const viewport of [{width:390,height:760},{width:834,height:1112}]) {
+    const menu = {x:viewport.width-70,y:28,width:60,height:54};
+    const safe = [
+      {x:0,y:0,width:viewport.width,height:24},
+      {x:0,y:viewport.height-22,width:viewport.width,height:22},
+      menu,
+    ];
+    const layout = touchRegions(viewport,160/144,safe);
+    const [controls] = layout.regions;
+    assert.equal(layout.frame.width/layout.frame.height,160/144);
+    assert(Math.abs(layout.frame.x+layout.frame.width/2-viewport.width/2) < 1e-6);
+    assert(layout.frame.y>=24 && layout.frame.y+layout.frame.height<controls.y);
+    const y = controls.y+48;
+    const placed = placeTouchControls([
+      {x:8,y,width:112,height:112}, {x:viewport.width-56,y,width:48,height:48},
+      {x:viewport.width-112,y:y+24,width:48,height:48},
+      ...Array.from({length:4},(_,i)=>({x:viewport.width/2-116+i*58,y:viewport.height-45,width:54,height:31})),
+    ],layout.regions,safe);
+    assert(placed.every(Boolean));
+    placed.forEach((control,index) => {
+      assert(control.y>=controls.y && control.y+control.height<=controls.y+controls.height);
+      assert(![...safe,...placed.slice(0,index),layout.frame].some(area=>overlaps(area,control)));
+    });
+  }
+});
+
+test('short landscape confines every virtual input to the two side gutters', () => {
+  const viewport = {width:780,height:360};
+  const safe = [{x:0,y:0,width:12,height:360},{x:700,y:8,width:72,height:52}];
+  const layout = touchRegions(viewport,4/3,safe);
+  const original = [
+    {x:15,y:179,width:112,height:112},
+    {x:720,y:18,width:47,height:34},
+    {x:650,y:170,width:52,height:52},
+    {x:700,y:205,width:52,height:52},
+    ...Array.from({length:4},(_,i)=>({x:285+i*58,y:315,width:52,height:31})),
+  ];
+  const placed = placeTouchControls(original,layout.regions,safe);
+  assert(placed.every(Boolean));
+  for (const control of placed) {
+    assert(layout.regions.some(region=>control.x>=region.x && control.x+control.width<=region.x+region.width));
+    assert(![layout.frame,...safe].some(area=>overlaps(area,control)));
+  }
 });

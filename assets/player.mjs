@@ -287,7 +287,15 @@ function startBridge() {
   let thumbnailInFlight;
   let keyboardHelp;
   let layoutObserver;
-  const layout = touchControlLayout(() => emulator, () => keyboardHelp);
+  const touch = navigator.maxTouchPoints > 0 || window.matchMedia?.('(any-pointer: coarse)').matches;
+  let touchAspect = 0;
+  const layout = touchControlLayout(() => emulator, () => keyboardHelp, () => touchAspect);
+  function revealKeyboardHelp() {
+    if (keyboardHelp) return;
+    keyboardHelp = showKeyboardHelp();
+    keyboardHelp.addEventListener('toggle', layout.schedule);
+    layout.schedule();
+  }
   const heldKeys = new Set();
   let queue = Promise.resolve();
   const saves = new SaveSync((url, init) => fetch(url, init));
@@ -323,6 +331,11 @@ function startBridge() {
       if (!Number.isFinite(aspect) || aspect <= 0) return;
       canvas.style.setProperty('--ether-canvas-aspect', String(aspect));
       canvas.classList.add('ether-contained-canvas');
+      if (touch && emulator.virtualGamepad) {
+        touchAspect = aspect;
+        canvas.classList.add('ether-touch-frame');
+        layout.schedule();
+      }
     };
     update();
     canvas.addEventListener('resize', update);
@@ -349,10 +362,7 @@ function startBridge() {
       if (!display) { reject(new Error('Game surface is missing')); return; }
       Object.assign(display.style, { width: '100%', height: '100%' });
       if (resumeState) display.style.visibility = 'hidden';
-      if (!native || window.matchMedia?.('(pointer: fine)').matches) {
-        keyboardHelp = showKeyboardHelp();
-        keyboardHelp.addEventListener('toggle', layout.schedule);
-      }
+      if (!touch && (!native || window.matchMedia?.('(pointer: fine)').matches)) revealKeyboardHelp();
       // The pinned loader constructs its own Start control. Hide it before
       // loading the script, then invoke it after installing our core hooks.
       const stylesheet = document.createElement('style');
@@ -362,7 +372,13 @@ function startBridge() {
         .ejs_virtualGamepad_parent.ether-touch-controls {
           display: block !important;
           opacity: 1 !important;
+          left: var(--ether-pad-x, 0px);
+          top: var(--ether-pad-y);
+          width: var(--ether-pad-width, 100%);
+          height: var(--ether-pad-height);
+          pointer-events: none;
         }
+        .ether-touch-controls > div > * { pointer-events: auto; }
         .ejs_canvas_parent { position: relative; }
         .ejs_canvas.ether-contained-canvas {
           position: absolute;
@@ -376,9 +392,15 @@ function startBridge() {
           object-position: center;
           transform: translate(-50%, -50%);
         }
+        .ejs_canvas.ether-contained-canvas.ether-touch-frame {
+          left: var(--ether-frame-x);
+          top: var(--ether-frame-y);
+          width: var(--ether-frame-width);
+          height: var(--ether-frame-height);
+          transform: none;
+        }
       `;
       document.head.append(stylesheet);
-      const touch = navigator.maxTouchPoints > 0 || window.matchMedia?.('(any-pointer: coarse)').matches;
       const bios = Object.fromEntries(launch.bios.filter(file => file.url).map(file => ['/data/system/' + file.name, file.url]));
       Object.assign(window, {
         EJS_player: '#' + display.id,
@@ -678,7 +700,10 @@ function startBridge() {
   function keyboardInput(code, down) {
     const binding = keyboardByCode.get(code);
     if (!binding || typeof down !== 'boolean' || heldKeys.has(code) === down) return;
-    if (down) heldKeys.add(code);
+    if (down) {
+      heldKeys.add(code);
+      if (touch) revealKeyboardHelp();
+    }
     else heldKeys.delete(code);
     physical({ type: 'standardButton', index: binding.index, down });
   }

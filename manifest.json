@@ -244,7 +244,7 @@
           "key": "nesdev",
           "role": "catalog",
           "label": "NESdev",
-          "description": "Browse licensed NES homebrew from the NESdev community.",
+          "description": "Browse licensed NES homebrew.",
           "logo": "assets/integrations/nesdev.png",
           "mediaKinds": [
             "games"
@@ -266,7 +266,7 @@
           "key": "igdb",
           "role": "enrichment",
           "label": "IGDB",
-          "description": "Add descriptions, release details and cover art to the Games catalogue.",
+          "description": "Add cover art, descriptions and release dates.",
           "logo": "assets/integrations/igdb.png",
           "mediaKinds": [
             "games"
@@ -281,7 +281,7 @@
           "key": "rawg",
           "role": "enrichment",
           "label": "RAWG",
-          "description": "Add descriptions, developers and artwork to the Games catalogue.",
+          "description": "Add artwork, descriptions and developer credits.",
           "logo": "assets/integrations/rawg.png",
           "mediaKinds": [
             "games"

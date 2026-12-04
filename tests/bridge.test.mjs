@@ -38,7 +38,7 @@ async function player(t, framed, handleFetch, resume, prefetchOnly, loadROM = fa
     Module: {AL:{currentCtx:{sources:[{gain:{context:{
       state:'suspended', resume: async () => { canAdvance = true; },
     }}}]}}},
-    virtualGamepad: {classList:{add:value => touchClass.add(value)},children: [{children: [shoulder]}]},
+    virtualGamepad: {style:{setProperty() {}},classList:{add:value => touchClass.add(value)},children: [{children: [shoulder]}]},
     startGameError() {},
     downloadFile() { throw new Error("Expected the scoped ROM reader"); },
     startGame: () => window.EJS_onGameStart(),
@@ -97,7 +97,7 @@ async function player(t, framed, handleFetch, resume, prefetchOnly, loadROM = fa
     getElementById: id => id === 'player' ? surface : null,
     createElement: name => {
       const events = new Map();
-      return {name, style:{}, events, append() {}, remove() {}, setAttribute() {},
+      return {name, style:{}, events, getBoundingClientRect:()=>({left:0,top:0,width:0,height:0}), append() {}, remove() {}, setAttribute() {},
         addEventListener: (type, callback) => events.set(type, callback),
         getBoundingClientRect: () => ({width:0,height:0})};
     },
@@ -443,7 +443,7 @@ test('a stalled WebKit launch waits for trusted activation before arming saves',
 
 
 test('touch capability enables the touch pad even with a desktop user agent', async t => {
-  const { send, settle, loaderOptions, outbound, canvasStyle, canvasClass, touchClass } =
+  const { send, settle, loaderOptions, outbound, canvasStyle, canvasClass, touchClass, mounted } =
     await player(t, true, undefined, undefined, false, false, false, 5);
   send({type: 'init', id: 'init', payload: {muted: true}});
   await settle();
@@ -452,4 +452,8 @@ test('touch capability enables the touch pad even with a desktop user agent', as
   assert(canvasClass.has('ether-contained-canvas'));
   assert(touchClass.has('ether-touch-controls'));
   assert(outbound.some(event => event.type === 'ready'));
+  assert(!mounted.some(node=>node.name==='details'));
+  send({type:'controllerInput',payload:{slot:1,type:'key',code:'ArrowRight',down:true}});
+  assert(mounted.some(node=>node.name==='details'));
+  await settle();
 });

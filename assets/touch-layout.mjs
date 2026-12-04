@@ -74,21 +74,82 @@ export function touchRegions(viewport, aspect, reserved) {
   }
   const safe = {x:left, y:top, width:Math.max(0,right-left), height:Math.max(0,bottom-top)};
   if (width <= height) {
-    const controlsHeight = Math.min(safe.height * 0.48, Math.max(245, Math.min(320, safe.height * 0.36)));
-    const gap = Math.min(12,safe.height * 0.03);
-    const upper = {...safe,height:safe.height-controlsHeight-gap};
-    const controls = {...safe,y:bottom-controlsHeight,height:controlsHeight};
-    return {frame:fit(upper,aspect), overlay:controls, regions:[controls]};
+    const controlsHeight = Math.min(safe.height * 0.48, Math.max(276, Math.min(316, safe.height * 0.36)));
+    const gap = Math.min(14,safe.height * 0.03);
+    const frame = fit({...safe,height:safe.height-controlsHeight-gap},aspect);
+    // Center the full composition so the fitted picture and controls stay
+    // adjacent even when a wide display leaves spare portrait height.
+    frame.y = top + (safe.height-frame.height-gap-controlsHeight)/2;
+    const controls = {...safe,y:frame.y+frame.height+gap,height:controlsHeight};
+    return {frame,overlay:controls,regions:[controls],portrait:true};
   }
-  const gutter = Math.min(safe.width * 0.28, Math.max(142,Math.min(180,safe.width * 0.2)));
+  const gutter = Math.min(safe.width * 0.29, Math.max(160,Math.min(190,safe.width * 0.21)));
   const mid = {...safe,x:left+gutter,width:safe.width-2*gutter};
   const regions = [{...safe,width:gutter}, {...safe,x:right-gutter,width:gutter}];
-  return {frame:fit(mid,aspect),overlay:safe,regions};
+  return {frame:fit(mid,aspect),overlay:safe,regions,portrait:false};
 }
 
-function inControlRegion(control, region, reserved) {
+const sideMargin = 24;
+const auxiliaryPairs = [["select","start"],["speed_fast","speed_slow"]];
+
+// The pinned player groups its controls by side. Keep each cluster's shapes and
+// touch handlers intact and give the auxiliary actions their own centered rows.
+export function portraitControls(controls, region) {
+  const preferences = controls.map(({rect})=>({...rect}));
+  const left = controls.filter(control=>control.group==="left" && !control.shoulder);
+  const right = controls.filter(control=>control.group==="right" && !control.shoulder);
+  const shoulders = controls.filter(control=>control.shoulder);
+  const top = region.y+12;
+  const mainTop = top+(shoulders.length ? Math.max(...shoulders.map(({rect})=>rect.height))+12 : 0);
+  let mainBottom = mainTop;
+  const set = (control,x,y) => {
+    preferences[controls.indexOf(control)] = {...control.rect,x,y};
+  };
+
+  for (const [side, cluster] of [["left",left],["right",right]]) {
+    if (!cluster.length) continue;
+    const minX = Math.min(...cluster.map(({rect})=>rect.x));
+    const maxX = Math.max(...cluster.map(({rect})=>rect.x+rect.width));
+    const minY = Math.min(...cluster.map(({rect})=>rect.y));
+    const dX = side==="left" ? region.x+sideMargin-minX : region.x+region.width-sideMargin-maxX;
+    for (const control of cluster) {
+      const y = mainTop+control.rect.y-minY;
+      set(control,control.rect.x+dX,y);
+      mainBottom = Math.max(mainBottom,y+control.rect.height);
+    }
+  }
+
+  for (const side of ["left","right"]) {
+    const cluster = shoulders.filter(control=>control.group===side);
+    let x = side==="left" ? region.x+sideMargin : region.x+region.width-sideMargin;
+    for (const control of cluster) {
+      if (side==="right") x-=control.rect.width;
+      set(control,x,top);
+      x += side==="left" ? control.rect.width+10 : -10;
+    }
+  }
+
+  let rowY = mainBottom+12;
+  for (const pair of auxiliaryPairs) {
+    const row = pair.map(id=>controls.find(control=>control.id===id)).filter(Boolean);
+    if (!row.length) continue;
+    const gap = 14;
+    const width = row.reduce((sum,control)=>sum+control.rect.width,0)+(row.length-1)*gap;
+    let x = region.x+(region.width-width)/2;
+    for (const control of row) {
+      set(control,x,rowY);
+      x += control.rect.width+gap;
+    }
+    rowY += Math.max(...row.map(({rect})=>rect.height))+10;
+  }
+  return preferences;
+}
+
+function inControlRegion(control, region, reserved, regionIndex, portrait) {
   const inset = Math.min(12,region.width/12,region.height/12);
-  const bounds = {x:region.x+inset,y:region.y+inset,width:region.width-2*inset,height:region.height-2*inset};
+  const left = portrait || regionIndex===0 ? sideMargin : 6;
+  const right = portrait || regionIndex===1 ? sideMargin : 6;
+  const bounds = {x:region.x+left,y:region.y+inset,width:region.width-left-right,height:region.height-2*inset};
   const local = {...control,x:control.x-bounds.x,y:control.y-bounds.y};
   const obstacles = reserved.map(rect=>({...rect,x:rect.x-bounds.x,y:rect.y-bounds.y}));
   const position = nearestClearPosition(local,bounds,obstacles);
@@ -100,8 +161,8 @@ export function placeTouchControls(controls, regions, reserved) {
   return controls.map(control => {
     let best = null;
     let distance = Infinity;
-    for (const region of regions) {
-      const placed = inControlRegion(control,region,obstacles);
+    for (const [index, region] of regions.entries()) {
+      const placed = inControlRegion(control,region,obstacles,index,regions.length===1);
       if (!placed) continue;
       const next = (control.x-placed.x)**2 + (control.y-placed.y)**2;
       if (next < distance) {
@@ -151,16 +212,22 @@ export function touchControlLayout(getEmulator, getKeyboardHelp, getTouchAspect 
     }
     // The stock runtime groups controls by screen edge. Its direct group
     // children are the buttons, whole directional pads, and analog zones.
-    const nodes = Array.from(overlay.children).flatMap(group => Array.from(group.children));
-    if (emulator.elements?.menuToggle) nodes.push(emulator.elements.menuToggle);
-    const help = getKeyboardHelp();
-    if (help) nodes.push(help);
-
-    const measured = nodes.flatMap(node => {
-      const { left:x, top:y, width, height } = node.getBoundingClientRect();
-      return width > 0 && height > 0 ? [{node,rect:{x,y,width,height}}] : [];
+    const nodes = Array.from(overlay.children).flatMap(group => {
+      const side = group.classList?.contains("ejs_virtualGamepad_left") ? "left" :
+        group.classList?.contains("ejs_virtualGamepad_right") ? "right" : "center";
+      return Array.from(group.children).map(node=>({node,group:side}));
     });
-    const controls = measured.map(({rect}) => rect);
+    if (emulator.elements?.menuToggle) nodes.push({node:emulator.elements.menuToggle});
+    const help = getKeyboardHelp();
+    if (help) nodes.push({node:help});
+
+    const measured = nodes.flatMap(({node,group}) => {
+      const { left:x, top:y, width, height } = node.getBoundingClientRect();
+      const id = Array.from(node.classList || []).find(name=>name.startsWith("b_"))?.slice(2);
+      const shoulder = Boolean(id && /^(?:l|r)[12]?$/.test(id));
+      return width > 0 && height > 0 ? [{node,group,id,shoulder,rect:{x,y,width,height}}] : [];
+    });
+    const controls = layout?.portrait ? portraitControls(measured,layout.overlay) : measured.map(({rect}) => rect);
     const positions = layout ? placeTouchControls(controls,layout.regions,reserved) : positionControls(controls,viewport,reserved);
     measured.forEach(({node,rect}, index) => {
       const position = positions[index];

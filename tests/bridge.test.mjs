@@ -6,7 +6,7 @@ const parentOrigin = 'https://client.example';
 const protocol = 'ether.clientLaunch';
 
 async function player(t, framed, handleFetch, resume, prefetchOnly, loadROM = false, {
-  webKitCore, touchPoints = 0, isSafari = !!webKitCore,
+  webKitCore, touchPoints = 0, isSafari = !!webKitCore, moduleFailure, cartridgeFailure,
 } = {}) {
   const outbound = [];
   const inputs = [];
@@ -46,7 +46,18 @@ async function player(t, framed, handleFetch, resume, prefetchOnly, loadROM = fa
     virtualGamepad: {addEventListener() {},style:{setProperty() {}},classList:{add:value => touchClass.add(value)},children: [{children: [shoulder]}]},
     startGameError() {},
     downloadFile() { throw new Error("Expected the scoped ROM reader"); },
-    startGame: () => window.EJS_onGameStart(),
+    initModule() {
+      if (moduleFailure) void window.EJS_Runtime().catch(() => emulator.startGameError('Failed to start game'));
+    },
+    startGame() {
+      if (moduleFailure) { emulator.initModule(); return; }
+      if (cartridgeFailure) {
+        try { emulator.Module.callMain(); }
+        catch { emulator.startGameError('Failed to start game'); }
+        return;
+      }
+      window.EJS_onGameStart();
+    },
     pause() {},
     play() {},
     setVolume(value) { assert.equal(value, 0); },
@@ -86,6 +97,8 @@ async function player(t, framed, handleFetch, resume, prefetchOnly, loadROM = fa
     },
     addEventListener: (name, listener) => listeners.set(name, listener),
   };
+  if (moduleFailure) window.EJS_Runtime = async () => { throw moduleFailure; };
+  if (cartridgeFailure) emulator.Module.callMain = () => { throw cartridgeFailure; };
   const parent = framed ? { postMessage } : window;
   let starts = 0;
   const styles = [];
@@ -567,4 +580,36 @@ test('scoped preparation distinguishes the provider queue from active downloadin
   }
   assert.deepEqual(phases,['queued','downloading']);
   assert.equal((await result).data,'ready');
+});
+
+test('a core factory failure reaches launch as a device capability error without leaking exception text', async t => {
+  const failure = new Error('WebAssembly.instantiate(): Out of memory: https://example.invalid/private');
+  const {send, settle, outbound, intervals} = await player(t, true, undefined, undefined, false, false, {moduleFailure:failure});
+  send({type:'init', id:'launch', payload:{muted:true}});
+  await settle();
+  assert.equal(outbound.at(-1).type,'error');
+  assert.equal(outbound.at(-1).payload.code,'core_memory');
+  assert.match(outbound.at(-1).payload.message,/enough memory/);
+  assert.doesNotMatch(outbound.at(-1).payload.message,/example\.invalid/);
+  assert.equal(intervals.size,0);
+});
+
+test('a cartridge graphics initialization failure keeps its actionable error', async t => {
+  const failure = new Error('Could not create a WebGL rendering context');
+  const {send, settle, outbound} = await player(t, true, undefined, undefined, false, false, {cartridgeFailure:failure});
+  send({type:'init', id:'launch', payload:{muted:true}});
+  await settle();
+  assert.equal(outbound.at(-1).payload.code,'core_graphics');
+  assert(!outbound.some(event=>event.type==='ready'));
+});
+
+test('an interrupted cartridge response is distinguished from a core failure', async t => {
+  const {send, settle, outbound} = await player(t, true, async url => {
+    if (url.endsWith('/rom/fixture.bin')) throw new TypeError('Failed to fetch');
+    return new Response(null,{status:404});
+  }, undefined, false, true);
+  send({type:'init', id:'launch', payload:{muted:true}});
+  await settle();
+  assert.equal(outbound.at(-1).payload.code,'rom_transfer_failed');
+  assert.match(outbound.at(-1).payload.message,/cartridge from Ether/);
 });

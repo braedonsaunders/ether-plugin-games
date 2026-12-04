@@ -204,6 +204,21 @@ export async function readScopedContent(fetchAsset, url, method, responseType, p
     : 'The download is taking longer than expected. Retry or go back.');
 }
 
+function coreStartError(cause, stage) {
+  if (cause instanceof LaunchResourceError) return cause;
+  const detail = cause?.message ?? (typeof cause === 'string' ? cause : '');
+  if (/out of memory|cannot (?:allocate|enlarge).*memory|could not allocate memory|memory allocation|insufficient memory/i.test(detail)) {
+    return new LaunchResourceError('core_memory', 'This device does not have enough memory to start the game core. Close other apps and retry, or use another device.');
+  }
+  if (/webgl|graphics context|egl context/i.test(detail)) {
+    return new LaunchResourceError('core_graphics', 'This device could not create the graphics context needed by the game core. Try another device.');
+  }
+  if (stage === 'module') {
+    return new LaunchResourceError('core_init_failed', 'The game core could not initialize on this device. Retry or use another device.');
+  }
+  return new LaunchResourceError('core_start_failed', 'The game core loaded but could not start the cartridge. Retry or use another device.');
+}
+
 async function installCore(launch, emulator) {
   const folder = new URL('cores/', launch.runtime.dataUrl);
   const read = async (path) => {
@@ -443,11 +458,32 @@ function startBridge() {
           'saveSavFiles', 'loadSavFiles', 'screenRecord', 'screenshot', 'exitEmulation', 'netplay', 'cacheManager'].map(key => [key, false])),
         EJS_ready() {
           const emulator = window.EJS_emulator;
+          let stage = 'module';
+          let startupCause;
           const originalError = emulator.startGameError.bind(emulator);
           emulator.startGameError = (text) => {
+            reject(coreStartError(startupCause ?? text, stage));
             originalError(text);
-            reject(new Error('EmulatorJS did not start'));
           };
+          if (typeof emulator.initModule === 'function') {
+            const initModule = emulator.initModule.bind(emulator);
+            emulator.initModule = (...args) => {
+              const factory = window.EJS_Runtime;
+              if (typeof factory !== 'function') return initModule(...args);
+              // EmulatorJS catches the factory rejection and replaces its detail.
+              window.EJS_Runtime = (...options) => Promise.resolve()
+                .then(() => factory.apply(window, options))
+                .catch(error => {
+                  startupCause = error;
+                  throw error;
+                });
+              try {
+                return initModule(...args);
+              } finally {
+                window.EJS_Runtime = factory;
+              }
+            };
+          }
           window.EJS_GameManager.prototype.mountFileSystems = async function () {
             this.mkdir('/data');
             this.mkdir('/data/saves');
@@ -468,21 +504,41 @@ function startBridge() {
                 send('startupProgress', undefined, { phase });
               });
             } catch (error) {
-              reject(error);
+              reject(error instanceof LaunchResourceError ? error : new LaunchResourceError(
+                'rom_transfer_failed', 'Could not read the cartridge from Ether. Check your connection and retry.'));
               return -1;
             }
           };
           const start = emulator.startGame.bind(emulator);
           emulator.startGame = () => {
+            stage = 'cartridge';
             send('startupProgress', undefined, { phase: 'starting' });
             if (sram) {
               const file = emulator.fileName.split('/').pop().replace(/\.[^.]+$/, '');
               const extension = emulator.saveFileExt || 'srm';
               emulator.gameManager.writeFile('/data/saves/' + file + '.' + extension, sram);
             }
-            start();
+            const module = emulator.Module;
+            const callMain = module?.callMain;
+            if (typeof callMain === 'function') {
+              module.callMain = (...args) => {
+                try {
+                  return callMain.apply(module, args);
+                } catch (error) {
+                  startupCause = error;
+                  throw error;
+                }
+              };
+            }
+            try {
+              start();
+            } catch (error) {
+              reject(coreStartError(error, stage));
+            } finally {
+              if (typeof callMain === 'function') module.callMain = callMain;
+            }
           };
-          emulator.downloadGameCore = () => installCore(launch, emulator).catch(reject);
+          emulator.downloadGameCore = () => installCore(launch, emulator).catch(error => reject(coreStartError(error, 'module')));
           const startButton = document.querySelector('.ejs_start_button');
           if (!startButton) { reject(new Error('EmulatorJS did not create its start control')); return; }
           startButton.click();
@@ -570,7 +626,7 @@ function startBridge() {
       const script = document.createElement('script');
       script.src = launch.runtime.loaderUrl;
       script.crossOrigin = 'anonymous';
-      script.onerror = () => reject(new Error('Could not load EmulatorJS'));
+      script.onerror = () => reject(new LaunchResourceError('runtime_unavailable', 'Could not load the game player from Ether. Check your connection and retry.'));
       document.head.append(script);
     });
   }

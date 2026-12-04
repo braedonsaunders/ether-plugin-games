@@ -8,8 +8,7 @@
     "kind": "content",
     "capabilities": [
       "catalog_provider",
-      "ui",
-      "screens"
+      "ui"
     ],
     "author": {
       "name": "Ether"
@@ -57,16 +56,18 @@
             "experience": "watch",
             "tabs": [
               {
+                "key": "games",
+                "label": "Games",
+                "kind": "view",
+                "level": "game",
+                "search": true,
+                "searchPlaceholder": "Search games"
+              },
+              {
                 "key": "platforms",
                 "label": "Platforms",
                 "kind": "library",
                 "level": "system"
-              },
-              {
-                "key": "games",
-                "label": "Games",
-                "kind": "library",
-                "level": "game"
               }
             ],
             "card": "landscape"
@@ -165,7 +166,8 @@
               "system",
               "genre"
             ],
-            "search": true
+            "search": true,
+            "searchFields": ["system", "genre"]
           },
           "sync": {
             "mode": "push"
@@ -180,18 +182,6 @@
           "key": "library",
           "label": "ROM library",
           "route": "/ether/view/library"
-        }
-      ],
-      "screens": [
-        {
-          "id": "games",
-          "title": "Games",
-          "icon": "gamepad",
-          "libraryKind": "games",
-          "pages": {
-            "index": "screens/games.json",
-            "system": "screens/system.json"
-          }
         }
       ]
     },

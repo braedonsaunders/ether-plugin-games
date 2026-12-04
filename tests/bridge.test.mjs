@@ -5,7 +5,9 @@ const nonce = 'a'.repeat(32);
 const parentOrigin = 'https://client.example';
 const protocol = 'ether.clientLaunch';
 
-async function player(t, framed, handleFetch, resume, prefetchOnly, loadROM = false, webKitGambatte = false, touchPoints = 0) {
+async function player(t, framed, handleFetch, resume, prefetchOnly, loadROM = false, {
+  webKitCore, touchPoints = 0, isSafari = !!webKitCore,
+} = {}) {
   const outbound = [];
   const inputs = [];
   const requests = [];
@@ -15,7 +17,11 @@ async function player(t, framed, handleFetch, resume, prefetchOnly, loadROM = fa
   const restored = [];
   const mounted = [];
   let frameCount = 4;
-  let canAdvance = false;
+  let canAdvance = !webKitCore;
+  const audioContext = {
+    state: webKitCore ? 'suspended' : 'running',
+    async resume() { this.state = 'running'; canAdvance = true; },
+  };
   let state = new Uint8Array([1]);
   const manager = {
     getSaveFile: () => Uint8Array.of(1),
@@ -34,10 +40,9 @@ async function player(t, framed, handleFetch, resume, prefetchOnly, loadROM = fa
   const emulator = {
     gameManager: manager,
     canvas: { width:160, height:144, style:{setProperty:(key, value) => canvasStyle.set(key, value)}, classList:{add:value => canvasClass.add(value)}, addEventListener() {} },
-    isSafari: webKitGambatte,
-    Module: {AL:{currentCtx:{sources:[{gain:{context:{
-      state:'suspended', resume: async () => { canAdvance = true; },
-    }}}]}}},
+    isSafari,
+    Module: {AL:{currentCtx: webKitCore === 'gambatte'
+      ? {sources:[{gain:{context:audioContext}}]} : {audioCtx:audioContext, sources:[]}}},
     virtualGamepad: {style:{setProperty() {}},classList:{add:value => touchClass.add(value)},children: [{children: [shoulder]}]},
     startGameError() {},
     downloadFile() { throw new Error("Expected the scoped ROM reader"); },
@@ -59,7 +64,7 @@ async function player(t, framed, handleFetch, resume, prefetchOnly, loadROM = fa
   };
   const launch = {
     titleId: 'fixture', name: 'Fixture', system: 'n64', bios: [],
-    core: webKitGambatte ? 'gambatte' : 'mupen64plus_next',
+    core: webKitCore || 'mupen64plus_next',
     romUrl: 'https://ether.example/launch/rom/fixture.bin',
     runtime: { playerUrl: 'https://ether.example/launch/player/', loaderUrl: 'https://ether.example/loader.js' },
     saves: {
@@ -402,9 +407,11 @@ test('the player preserves no_matching_file from scoped content', async () => {
 test('a stalled runtime cannot report a healthy start', async () => {
   const { waitForGameFrames } = await import('../assets/player.mjs');
   await assert.rejects(waitForGameFrames({getFrameNum: () => 4}, async () => {}), {code:'runtime_stalled'});
+  const burst = [0, 7, 8];
+  await assert.rejects(waitForGameFrames({getFrameNum: () => burst.shift() ?? 8}, async () => {}), {code:'runtime_stalled'});
   let frame = 0;
   await waitForGameFrames({getFrameNum: () => frame}, async () => { frame += 3; });
-  assert.equal(frame, 6);
+  assert.equal(frame, 9);
 });
 
 test('a raced 409 from a folder ROM reaches the host as the init error', async t => {
@@ -425,7 +432,7 @@ test('a raced 409 from a folder ROM reaches the host as the init error', async t
 
 test('a stalled WebKit launch waits for trusted activation before arming saves', async t => {
   t.mock.method(globalThis, 'setTimeout', callback => setImmediate(callback));
-  const { outbound, send, settle, mounted, intervals } = await player(t, true, undefined, undefined, false, false, true);
+  const { outbound, send, settle, mounted, intervals } = await player(t, true, undefined, undefined, false, false, { webKitCore: 'gambatte' });
   send({type:'init', id:'open',payload:{muted:true}});
   for (let i=0; i<6 && outbound.at(-1).type!=='startRequired'; i++) await settle();
   assert.equal(outbound.at(-1).type,'startRequired');
@@ -442,7 +449,7 @@ test('a stalled WebKit launch waits for trusted activation before arming saves',
 });
 
 
-test('a restored WebKit state cannot report ready or checkpoint while its core is stalled', async t => {
+test('a restored core waits for trusted activation of a suspended audio clock without a Safari user agent', async t => {
   t.mock.method(globalThis, 'setTimeout', callback => setImmediate(callback));
   const resume = {
     url: 'https://ether.example/resume', format: 'core', compatibilityKey: 'fixture', maxStateBytes: 32,
@@ -453,7 +460,7 @@ test('a restored WebKit state cannot report ready or checkpoint while its core i
       if (url === resume.url) return Response.json(resume, {headers: {ETag: '"old"'}});
       if (url === resume.url + '/state') return new Response(saved, {headers: {'Content-Length': 1}});
       return new Response(null, {status:404});
-    }, resume, false, false, true, 5);
+    }, resume, false, false, { webKitCore: 'mupen64plus_next', touchPoints: 5, isSafari: false });
   send({type:'init', id:'open', payload:{muted:true}});
   for (let i=0; i<6 && outbound.at(-1).type!=='startRequired'; i++) await settle();
   assert.equal(outbound.at(-1).type,'startRequired');
@@ -464,6 +471,10 @@ test('a restored WebKit state cannot report ready or checkpoint while its core i
 
   const activate = mounted.find(node => node.textContent==='Continue');
   assert(activate);
+  activate.events.get('click')({isTrusted:false});
+  await settle();
+  assert.equal(outbound.at(-1).type,'startRequired');
+  assert.equal(intervals.size,0);
   activate.events.get('click')({isTrusted:true});
   for (let i=0; i<6 && outbound.at(-1).type!=='ready'; i++) await settle();
   assert.equal(outbound.at(-1).type,'ready');
@@ -475,7 +486,7 @@ test('a restored WebKit state cannot report ready or checkpoint while its core i
 
 test('touch capability enables the touch pad even with a desktop user agent', async t => {
   const { send, settle, loaderOptions, outbound, canvasStyle, canvasClass, touchClass, mounted } =
-    await player(t, true, undefined, undefined, false, false, false, 5);
+    await player(t, true, undefined, undefined, false, false, { touchPoints: 5 });
   send({type: 'init', id: 'init', payload: {muted: true}});
   await settle();
   assert.equal(loaderOptions()['virtual-gamepad'], 'enabled');

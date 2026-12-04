@@ -127,10 +127,15 @@ export function controllerInput(input, players, buttons) {
 }
 
 export async function waitForGameFrames(manager, wait = ms => new Promise(resolve => setTimeout(resolve, ms))) {
-  const initial = manager.getFrameNum();
-  for (let attempt = 0; attempt < 4; attempt++) {
+  let previous = manager.getFrameNum();
+  let advancing = 0;
+  for (let attempt = 0; attempt < 6; attempt++) {
     await wait(250);
-    if (manager.getFrameNum() - initial >= 5) return;
+    const current = manager.getFrameNum();
+    // A suspended audio clock can let the core draw a short burst and then stall.
+    advancing = current > previous ? advancing + 1 : 0;
+    if (advancing === 3) return;
+    previous = current;
   }
   throw new LaunchResourceError('runtime_stalled', 'The game stopped while starting.');
 }
@@ -490,9 +495,11 @@ function startBridge() {
               quickResume.incompatible();
             }
           }
-          // On WebKit, Gambatte can stall even after drawing a restored state.
-          // Keep the saved checkpoint until the core can advance frames.
-          if (emulator.isSafari && launch.core === 'gambatte') {
+          // WebKit can stall after loading a checkpoint, even when it draws a frame.
+          // An embedded browser can have a suspended clock without identifying as Safari.
+          const audioClock = () => emulator.Module?.AL?.currentCtx;
+          const needsResumeCheck = resumeState && (emulator.isSafari || audioClock()?.audioCtx?.state === 'suspended');
+          if (needsResumeCheck || (emulator.isSafari && launch.core === 'gambatte')) {
             waitForGameFrames(emulator.gameManager).then(reveal, error => {
               if (!(error instanceof LaunchResourceError) || error.code !== 'runtime_stalled') { reject(error); return; }
               // The embedder's Play gesture cannot activate this sandboxed
@@ -510,10 +517,12 @@ function startBridge() {
               activate.addEventListener('click', event => {
                 if (!event.isTrusted || activate.disabled) return;
                 activate.disabled = true;
-                emulator.Module?.AL?.currentCtx?.sources?.forEach(source => {
-                  const context = source.gain?.context;
+                const audio = audioClock();
+                const contexts = new Set([audio?.audioCtx]);
+                audio?.sources?.forEach(source => contexts.add(source?.gain?.context));
+                for (const context of contexts) {
                   if (context?.state === 'suspended') void context.resume().catch(() => {});
-                });
+                }
                 waitForGameFrames(emulator.gameManager).then(reveal, reject).finally(() => activate.remove());
               });
               document.body.append(activate);

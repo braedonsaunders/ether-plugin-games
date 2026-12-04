@@ -41,7 +41,7 @@
         "small": {"padding": "0 18px"},
         "children": [
           { "type": "text", "text": "{s:playsFrom}", "style": { "color": "$ui.inkQuiet", "font-size": "15px" } },
-          { "type": "text", "text": "{s:catalogueLoading}", "when": [{ "test": "src.platforms.loading" }], "style": { "color": "$ui.inkQuiet", "font-size": "15px" } },
+          { "type": "text", "text": "{s:catalogueLoading}", "when": [{ "test": "src.platforms.loading" }, { "test": "src.platforms.items.0", "not": true }], "style": { "color": "$ui.inkQuiet", "font-size": "15px" } },
           { "type": "text", "text": "{s:catalogueUnavailable}", "when": [{ "test": "src.platforms.failed" }], "style": { "color": "$ui.inkQuiet", "font-size": "15px" } },
           {
             "type": "tabs",

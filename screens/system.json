@@ -36,7 +36,7 @@
         "style": { "padding": "0 $gutter", "gap": "22px" },
         "small": { "padding": "0 18px" },
         "children": [
-          { "type": "text", "text": "{s:loading}", "when": [{ "test": "src.platform.loading" }], "style": { "color": "$ui.inkQuiet", "font-size": "15px" } },
+          { "type": "text", "text": "{s:loading}", "when": [{ "test": "src.platform.loading" }, { "test": "src.games.items.0", "not": true }], "style": { "color": "$ui.inkQuiet", "font-size": "15px" } },
           {
             "type": "box",
             "when": [{ "test": "src.platform.card.id" }],

@@ -59,8 +59,7 @@ test('replacement layout and clearing both restore stock control styles', t => {
     },
   };
   const wrapper = {querySelector(selector) {
-    assert.equal(selector,'.ejs_dpad_main');
-    return node;
+    return selector === '.ejs_dpad_main' ? node : null;
   }};
   const emulator = {virtualGamepad:{children:[{children:[wrapper]}]}};
   const layout = touchControlLayout(()=>emulator,()=>null);
@@ -73,6 +72,21 @@ test('replacement layout and clearing both restore stock control styles', t => {
   layout.update([]);
   frames.shift()();
   assert.deepEqual(style,{translate:'',transitionProperty:'',visibility:''});
+  const stickZone = {
+    style:{...style},
+    classList:{add() {}},
+    querySelector:selector=>selector === '.nipple > .back' ? node : null,
+    getBoundingClientRect() { return {width:0,height:0}; },
+  };
+  const collection = {options:{zone:stickZone}};
+  window.nipplejs = {factory:[collection]};
+  emulator.virtualGamepad.children[0].children = [stickZone];
+  layout.update([menu]);
+  frames.shift()();
+  assert.notEqual(stickZone.style.translate,'');
+  assert.equal(node.style.translate,'','move the stick input wrapper and the rendered ring together');
+  assert.equal(collection.options.dynamicPage,true);
+
 });
 
 test('portrait phone and tablet keep the full framebuffer above all controls', () => {
@@ -175,3 +189,35 @@ test('a wider Safari layout viewport cannot crop the Game Boy framebuffer or ste
   const [dpad] = placeTouchControls([{x:10,y:layout.overlay.y+40,width:125,height:125}],layout.regions,[]);
   assert.equal(dpad.x+visible.x,36); // actual visible viewport starts at 12
 });
+
+for (const viewport of [{width:360,height:640},{width:790,height:340},{width:800,height:1120}]) {
+  test(`dense analog pad keeps every control eight pixels apart at ${viewport.width}×${viewport.height}`, () => {
+    const {width,height} = viewport;
+    const safe = [{x:width-66,y:0,width:66,height:52},{x:0,y:height-18,width,height:18}];
+    const layout = touchRegions(viewport,4/3,safe);
+    const bottom = layout.overlay.y+layout.overlay.height;
+    // Measurements from the pinned pad CSS, relative to the overlay bottom.
+    const controls = [
+      ['l','center',10,-290,52,33,true], ['r','center',width-62,-290,52,33,true],
+      ['z','center',10,-250,52,33], ['start','center',width/2-32,-50,52,33],
+      ['speed_fast','center',width/2-97,10,52,33], ['speed_slow','center',width/2+33,10,52,33],
+      ['stick','left',22.5,-100,100,100], ['dpad','left',22.5,-225,100,100],
+      ['b','right',width-150,-85,52,52], ['a','right',width-100,-30,52,52],
+      ['cu','right',width-115,-245,52,52], ['cd','right',width-115,-165,52,52],
+      ['cl','right',width-155,-205,52,52], ['cr','right',width-75,-205,52,52],
+    ].map(([id,group,x,dy,width,height,shoulder])=>({id,group,shoulder,rect:{x,y:bottom+dy,width,height}}));
+    const targets = layout.portrait ? portraitControls(controls,layout.overlay) : controls.map(({rect})=>rect);
+    const placed = placeTouchControls(targets,layout.regions,safe);
+    for (const [index,control] of placed.entries()) {
+      assert.ok(control,`${controls[index].id} must remain reachable`);
+      assert(layout.regions.some(region=>control.x>=region.x && control.y>=region.y &&
+        control.x+control.width<=region.x+region.width && control.y+control.height<=region.y+region.height));
+      assert(![layout.frame,...safe].some(area=>overlaps(area,control)));
+      for (const other of placed.slice(0,index)) {
+        const distance = Math.max(other.x-control.x-control.width,control.x-other.x-other.width,
+          other.y-control.y-control.height,control.y-other.y-other.height);
+        assert(distance >= 8-1e-6,`${controls[index].id} must leave a gap`);
+      }
+    }
+  });
+}

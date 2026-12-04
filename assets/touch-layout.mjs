@@ -117,6 +117,7 @@ export function touchRegions(viewport, aspect, reserved) {
 }
 
 const sideMargin = 24;
+const controlGap = 8;
 const auxiliaryPairs = [["select","start"],["speed_fast","speed_slow"]];
 
 // The pinned player groups its controls by side. Keep each cluster's shapes and
@@ -184,22 +185,46 @@ function inControlRegion(control, region, reserved, regionIndex, portrait) {
 }
 
 export function placeTouchControls(controls, regions, reserved) {
-  const obstacles = [...reserved];
-  return controls.map(control => {
-    let best = null;
-    let distance = Infinity;
-    for (const [index, region] of regions.entries()) {
-      const placed = inControlRegion(control,region,obstacles,index,regions.length===1);
-      if (!placed) continue;
-      const next = (control.x-placed.x)**2 + (control.y-placed.y)**2;
-      if (next < distance) {
-        best = placed;
-        distance = next;
+  function place(order) {
+    const obstacles = [...reserved];
+    const positions = Array(controls.length).fill(null);
+    for (const index of order) {
+      const control = controls[index];
+      let best = null;
+      let distance = Infinity;
+      for (const [regionIndex, region] of regions.entries()) {
+        const placed = inControlRegion(control,region,obstacles,regionIndex,regions.length===1);
+        if (!placed) continue;
+        const next = (control.x-placed.x)**2 + (control.y-placed.y)**2;
+        if (next < distance) {
+          best = placed;
+          distance = next;
+        }
       }
+      if (!best) continue;
+      positions[index] = best;
+      obstacles.push({
+        x:best.x-controlGap, y:best.y-controlGap,
+        width:best.width+2*controlGap, height:best.height+2*controlGap,
+      });
     }
-    if (best) obstacles.push(best);
-    return best;
-  });
+    return positions;
+  }
+
+  const order = controls.map((_,index)=>index);
+  const preferred = place(order);
+  if (preferred.every(Boolean)) return preferred;
+
+  // Leave room for the largest surfaces first when the stock order crowds
+  // them out. Smaller buttons can fit in the remaining gaps.
+  const area = index => controls[index].width*controls[index].height;
+  const packed = place(order.sort((a,b)=>area(b)-area(a)));
+  if (packed.every(Boolean)) return packed;
+
+  const crowded = order.filter(index=>!packed[index]);
+  const rebalanced = place([...crowded,...order.filter(index=>packed[index])]);
+  return [preferred,packed,rebalanced].reduce((best,positions)=>
+    positions.filter(Boolean).length > best.filter(Boolean).length ? positions : best);
 }
 
 function applyRect(node, prefix, rect) {
@@ -263,7 +288,16 @@ export function touchControlLayout(getEmulator, getKeyboardHelp, getTouchAspect 
       // The runtime's directional wrapper has zero height. Moving the
       // actual touch surface preserves its absolute containing block.
       const target = node.querySelector?.(".ejs_dpad_main") ?? node;
-      const { left:x, top:y, width, height } = target.getBoundingClientRect();
+      const stick = node.querySelector?.(".nipple > .back");
+      if (stick) {
+        // The painted ring has a size, while the stick's input wrapper does
+        // not. Preserve the group's coordinate system when moving the wrapper.
+        node.classList.add("ether-stick-zone");
+        const collection = window.nipplejs?.factory?.find(({options})=>options.zone===node);
+        // Static sticks otherwise cache their center before we move them.
+        if (collection) collection.options.dynamicPage = true;
+      }
+      const { left:x, top:y, width, height } = (stick ?? target).getBoundingClientRect();
       const id = Array.from(node.classList || []).find(name=>name.startsWith("b_"))?.slice(2);
       const shoulder = Boolean(id && /^(?:l|r)[12]?$/.test(id));
       return width > 0 && height > 0 ? [{node:target,group,id,shoulder,rect:{x,y,width,height}}] : [];
@@ -278,8 +312,8 @@ export function touchControlLayout(getEmulator, getKeyboardHelp, getTouchAspect 
         transitionProperty: node.style.transitionProperty,
         visibility: node.style.visibility,
       });
+      node.style.transitionProperty = 'none';
       if (position) {
-        node.style.transitionProperty = 'none';
         node.style.translate = (position.x - rect.x) + 'px ' + (position.y - rect.y) + 'px';
       } else {
         // A fully reserved viewport cannot fit the control. Restore it when

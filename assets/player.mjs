@@ -412,6 +412,12 @@ function startBridge() {
           pointer-events: none;
         }
         .ether-touch-controls > div > * { pointer-events: auto; }
+        .ether-touch-controls > div > .ether-stick-zone {
+          position: absolute;
+          inset: 0;
+          pointer-events: none;
+        }
+        .ether-stick-zone .nipple > .back { pointer-events: auto; }
         .ejs_canvas_parent { position: relative; }
         .ejs_canvas.ether-contained-canvas {
           position: absolute;

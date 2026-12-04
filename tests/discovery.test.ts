@@ -16,12 +16,14 @@ test("discovery covers every supported system and only opens after a view", (t) 
   const kv = new Map<string,string>();
   const requests:unknown[] = [];
   const upserts:unknown[] = [];
+  let failing = false;
   const original = Object.getOwnPropertyDescriptor(globalThis,"ether");
   Object.defineProperty(globalThis,"ether",{configurable:true,value:{
     kv:{get:(key:string)=>kv.get(key),put:(key:string,value:string)=>kv.set(key,value),delete:(key:string)=>kv.delete(key)},
     settings:{get:()=>({"integration.homebrew-hub.enabled":false,"integration.nesdev.enabled":false})},
     http:{fetch:(request:unknown)=>{
       requests.push(request);
+      if (failing) return {status:503,body:""};
       return {status:200,body:JSON.stringify({results:{bindings:[{
         game:{value:"http://www.wikidata.org/entity/Q1234"},name:{value:"Fixture"},
       }]}})};
@@ -46,4 +48,18 @@ test("discovery covers every supported system and only opens after a view", (t) 
   assert.equal((upserts[1] as {id:string}).id,"wikidata-nes-Q1234");
   assert.ok(discoveryJob().continueInMs);
   assert.match(String((requests[1] as {body:string}).body),/Q183259/);
+
+  const status=()=>JSON.parse(kv.get("integration.wikidata.status") || "{}");
+  assert.equal(status().health,"loading");
+  assert.equal(status().count,2);
+  failing=true;
+  assert.equal(discoveryJob().continueInMs,10000);
+  assert.equal(status().health,"loading");
+  assert.equal(status().count,2);
+  assert.equal(discoveryJob().continueInMs,20000);
+  assert.equal(status().health,"loading");
+  assert.equal(discoveryJob().continueInMs,100);
+  assert.equal(status().health,"error");
+  assert.equal(status().count,2);
+  assert.deepEqual(scheduledCatalogue(),{});
 });

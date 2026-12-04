@@ -133,21 +133,34 @@ export function discoveryJob() {
   const cursorKey = "discovery/progress/"+service;
   let state;
   try { state=JSON.parse(ether.kv.get(cursorKey) || "null"); } catch {}
-  if (!state) setServiceStatus(service,{health:"loading",attemptedAt:now});
+  const previous=serviceStatus(service);
+  const failures=previous.health==="loading" ? Number(previous.failures || 0) : 0;
+  if (previous.health!=="loading") {
+    setServiceStatus(service,{health:"loading",attemptedAt:now,failures:0,
+      count:previous.lastSync ? previous.count : state?.added});
+  }
   try {
     const result:any = service === "wikidata"
       ? wikidataPage({continuation:state},settings)
       : homebrewJob({continuation:state || {collection:service === "nesdev" ? "nesdev" : "handheld",index:0,added:0}});
     if (result.failed) throw new Error(result.failed);
     if (result.done) {
-      setServiceStatus(service,{count:result.count ?? state?.added ?? 0,lastSync:new Date(now).toISOString(),health:"ok"});
+      setServiceStatus(service,{count:result.count ?? state?.added ?? 0,lastSync:new Date(now).toISOString(),health:"ok",failures:0});
       ether.kv.delete(cursorKey);
       return {continueInMs:100,progress:"Loading catalogue…"};
     }
     ether.kv.put(cursorKey,JSON.stringify(result.continuation));
+    if (!previous.lastSync || failures) {
+      setServiceStatus(service,{health:"loading",failures:0,
+        count:previous.lastSync ? previous.count : result.continuation.added});
+    }
     return {continueInMs:result.continueInMs,progress:result.progress};
   } catch {
-    setServiceStatus(service,{health:"error",attemptedAt:now});
+    if (failures < 2) {
+      setServiceStatus(service,{health:"loading",failures:failures+1});
+      return {continueInMs:(failures+1)*10000,progress:"Retrying the catalogue import…"};
+    }
+    setServiceStatus(service,{health:"error",attemptedAt:now,failures:0});
     return {continueInMs:100,progress:"A catalogue service is unavailable. Continuing with the other catalogues."};
   }
 }

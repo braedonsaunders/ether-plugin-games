@@ -1,4 +1,4 @@
-type ServiceStatus = {count?:number; lastSync?:string; health?: "ok"|"error"|"loading"; attemptedAt?:number};
+type ServiceStatus = {count?:number; lastSync?:string; health?: "ok"|"error"|"loading"; attemptedAt?:number; failures?:number};
 
 export function serviceEnabled(settings:Record<string,unknown>, key:string, fallback=false) {
   const value = settings["integration."+key+".enabled"];

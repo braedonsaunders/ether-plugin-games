@@ -15,7 +15,7 @@ const presentationDoneKey = "presentation/title-backdrops/done";
 
 type Folder = {root:string; path:string; cursor?:string; pending?:Entry[]};
 type Entry = {path:string; name:string; dir:boolean; size:number; mtime:number};
-type Scan = {id:string; roots:string[]; root:number; folders:Folder[]; seen: Record<string,boolean>; prune?:boolean; cursor?:string; hashID?:string};
+type Scan = {id:string; roots:string[]; root:number; folders:Folder[]; seen: Record<string,boolean>; count:number; prune?:"rom-"|"platform-"; cursor?:string; hashID?:string};
 
 function stableID(root:string,path:string) {
   // A stable path identity deliberately survives a ROM replacement at the
@@ -37,28 +37,39 @@ function titleOf(filename:string) {
 function later(scan:Scan,message:string) {
   return {continueInMs:100,continuation:scan,progress:message};
 }
-function prune(scan:Scan) {
-  const page = ether.kinds.items("games",scan.cursor||"",100);
-  const oldGames = (page.items||[]).filter((item:any) =>
-    item.level==="game" && !["homebrew","indexed"].includes(item.hints?.source) && JSON.parse(ether.kv.get("scan/"+item.id)||"null")?.seen!==scan.id);
-
-  const oldGroups = (page.items||[]).filter((item:any)=>item.level==="system"&&!scan.seen[item.id]&&!ether.kv.get("homebrew/"+item.id)&&!ether.kv.get("discovery/"+item.id));
-  const stale = oldGames.concat(oldGroups).map((item:any)=>item.id);
+function prune(scan:Scan, prefix:"rom-"|"platform-") {
+  // KindItems pages in external-ID order. Folder scans only own these two
+  // namespaces, so they never traverse unrelated imported catalogue titles.
+  const page = ether.kinds.items("games",scan.cursor || prefix,100);
+  const stale = (page.items||[]).filter((item:any) => {
+    if (!item.id.startsWith(prefix)) return false;
+    if (prefix==="rom-") return item.level==="game" &&
+      !["homebrew","indexed"].includes(item.hints?.source) &&
+      JSON.parse(ether.kv.get("scan/"+item.id)||"null")?.seen!==scan.id;
+    return item.level==="system" && !scan.seen[item.id] &&
+      !ether.kv.get("homebrew/"+item.id) && !ether.kv.get("discovery/"+item.id);
+  }).map((item:any) => item.id);
   if (stale.length) {
     ether.kinds.delete("games",stale);
-    for (const item of oldGames) ether.kv.delete("scan/"+item.id);
+    if (prefix==="rom-") for (const id of stale) ether.kv.delete("scan/"+id);
   }
-  if (page.nextCursor) return later({...scan,cursor:page.nextCursor},"Removing titles missing from the selected folders.");
-  return {done:true};
+  if (page.nextCursor?.startsWith(prefix)) {
+    return later({...scan,cursor:page.nextCursor},"Removing titles missing from the selected folders.");
+  }
+  if (prefix==="rom-") return later({...scan,prune:"platform-",cursor:undefined},"Checking system listings.");
+  return {done:true,progress:"Scanned "+scan.count+(scan.count===1 ? " ROM." : " ROMs.")};
 }
 
 function scanSlice(body:any) {
-  const scan:Scan = body.continuation || {id:String(Date.now()),roots:ether.folders.roots(),root:0,folders:[],seen:{}};
+  const scan:Scan = body.continuation || {id:String(Date.now()),roots:ether.folders.roots(),root:0,folders:[],seen:{},count:0};
   if (!scan.roots.length) return {failed:"Pick a ROM folder under the plugin’s folder permissions before scanning."};
-  if (!body.continuation) ether.kv.put("scan/started",scan.id);
-  if (scan.prune) return prune(scan);
+  if (!body.continuation) {
+    ether.kv.put("scan/started",scan.id);
+    return later(scan,"Reading ROM folders.");
+  }
+  if (scan.prune) return prune(scan,scan.prune);
   if (!scan.folders.length) {
-    if (scan.root >= scan.roots.length) return later({...scan,prune:true},"Checking the catalogue.");
+    if (scan.root >= scan.roots.length) return later({...scan,prune:"rom-"},"Checking previously scanned titles.");
     scan.folders.push({root:scan.roots[scan.root++],path:""});
   }
   const folder=scan.folders[scan.folders.length-1];
@@ -120,8 +131,9 @@ function scanSlice(body:any) {
   });
   ether.kinds.upsert("games",items);
   scan.seen[parentId]=true;
+  scan.count++;
   folder.pending.shift();
-  return later(scan,"Imported "+cached.title+".");
+  return later(scan,"Scanned "+scan.count+(scan.count===1 ? " ROM: " : " ROMs. Latest: ")+cached.title.slice(0,160)+".");
 }
 
 function refreshPresentation() {
@@ -195,7 +207,7 @@ export function handle(req:any) {
   }
   if (req.path==="/ether/action/scheduled-discovery") return reply(scheduledCatalogue());
   if (req.path===catalogueJobPath) return reply(discoveryJob());
-  if (req.path==="/ether/action/scan") return reply({job:scanJob});
+  if (req.path==="/ether/action/scan") return reply({job:scanJob,label:"$t:scan"});
   if (req.path==="/ether/action/scheduled-presentation-refresh") {
     return reply(ether.kv.get(presentationDoneKey) ? {} : {job:presentationRefresh});
   }
@@ -208,7 +220,7 @@ export function handle(req:any) {
     if (interval!==24 && interval!==168) return reply({});
     const last=Number(ether.kv.get("scan/started")||0);
     if (Date.now()-last<interval*3600000) return reply({});
-    return reply({job:scanJob});
+    return reply({job:scanJob,label:"$t:scan"});
   }
   if (req.path===scanJob) {
     try {return reply(scanSlice(body));} catch { return reply({failed:"Could not finish the ROM scan. Check the folder permissions and plugin resource limits."}); }

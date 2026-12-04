@@ -53,6 +53,32 @@ export function positionControls(controls, viewport, reserved) {
   });
 }
 
+// Safari can expose a layout viewport wider than the visible area. Use the
+// intersection in frame coordinates so controls do not inherit that width.
+export function visibleTouchViewport(layout, visual, surface) {
+  const x = Math.max(0,visual?.offsetLeft || 0,surface?.left || 0);
+  const y = Math.max(0,visual?.offsetTop || 0,surface?.top || 0);
+  const right = Math.min(layout.width, visual?.width > 0 ? (visual.offsetLeft || 0)+visual.width : Infinity,
+    surface?.width > 0 ? surface.right : Infinity);
+  const bottom = Math.min(layout.height, visual?.height > 0 ? (visual.offsetTop || 0)+visual.height : Infinity,
+    surface?.height > 0 ? surface.bottom : Infinity);
+  return {x,y,width:Math.max(0,right-x),height:Math.max(0,bottom-y)};
+}
+
+function offsetRect(rect, x, y) {
+  return {...rect,x:rect.x+x,y:rect.y+y};
+}
+
+function localReservations(reserved, viewport) {
+  return reserved.flatMap(rect => {
+    const x = Math.max(0,rect.x-viewport.x);
+    const y = Math.max(0,rect.y-viewport.y);
+    const width = Math.min(viewport.width,rect.x+rect.width-viewport.x)-x;
+    const height = Math.min(viewport.height,rect.y+rect.height-viewport.y)-y;
+    return width > 0 && height > 0 ? [{x,y,width,height}] : [];
+  });
+}
+
 function fit(rect, aspect) {
   const width = Math.min(rect.width, rect.height * aspect);
   const height = width / aspect;
@@ -76,7 +102,8 @@ export function touchRegions(viewport, aspect, reserved) {
   if (width <= height) {
     const controlsHeight = Math.min(safe.height * 0.48, Math.max(276, Math.min(316, safe.height * 0.36)));
     const gap = Math.min(14,safe.height * 0.03);
-    const frame = fit({...safe,height:safe.height-controlsHeight-gap},aspect);
+    const frameInset = safe.width >= 600 ? 12 : 0;
+    const frame = fit({...safe,x:left+frameInset,width:safe.width-2*frameInset,height:safe.height-controlsHeight-gap},aspect);
     // Center the full composition so the fitted picture and controls stay
     // adjacent even when a wide display leaves spare portrait height.
     frame.y = top + (safe.height-frame.height-gap-controlsHeight)/2;
@@ -175,8 +202,10 @@ export function placeTouchControls(controls, regions, reserved) {
   });
 }
 
-function applyRect(style, prefix, rect) {
-  for (const [axis,value] of Object.entries(rect)) style.setProperty(prefix+axis, value+'px');
+function applyRect(node, prefix, rect) {
+  const parent = node.offsetParent?.getBoundingClientRect();
+  const local = offsetRect(rect, -(parent?.left || 0), -(parent?.top || 0));
+  for (const [axis,value] of Object.entries(local)) node.style.setProperty(prefix+axis, value+'px');
 }
 
 export function touchControlLayout(getEmulator, getKeyboardHelp, getTouchAspect = () => 0) {
@@ -203,10 +232,19 @@ export function touchControlLayout(getEmulator, getKeyboardHelp, getTouchAspect 
     if (!overlay) return;
     const viewport = {width: window.innerWidth, height: window.innerHeight};
     const aspect = getTouchAspect();
-    const layout = aspect ? touchRegions(viewport,aspect,reserved) : null;
-    if (layout) {
-      applyRect(emulator.canvas.style,'--ether-frame-',layout.frame);
-      applyRect(overlay.style,'--ether-pad-',layout.overlay);
+    let layout;
+    if (aspect) {
+      const root = document.documentElement;
+      const visible = visibleTouchViewport({
+        width:Math.min(viewport.width,root.clientWidth || viewport.width),
+        height:Math.min(viewport.height,root.clientHeight || viewport.height),
+      },window.visualViewport,emulator.elements?.parent?.getBoundingClientRect());
+      const relative = touchRegions(visible,aspect,localReservations(reserved,visible));
+      const fromLocal = rect => offsetRect(rect,visible.x,visible.y);
+      layout = {...relative,frame:fromLocal(relative.frame),overlay:fromLocal(relative.overlay),
+        regions:relative.regions.map(fromLocal)};
+      applyRect(emulator.canvas,'--ether-frame-',layout.frame);
+      applyRect(overlay,'--ether-pad-',layout.overlay);
     } else if (!reserved.length) {
       return;
     }

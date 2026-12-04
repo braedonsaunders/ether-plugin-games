@@ -27,15 +27,18 @@ function pad() {
     if (!stopped && type === 'touchend') releases++;
     return stopped;
   }
-  return { touch, flush, advance: () => frame++, releases: () => releases };
+  return { touch, flush, advance: (frames = 1) => { frame += frames; }, releases: () => releases };
 }
 
-test('a short tap remains pressed until the core runs a frame', t => {
+test('a short tap remains pressed until the core has time to poll it', t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { touch, advance, releases } = pad();
   touch('touchstart');
   assert.equal(touch('touchend'), true);
   for (let i = 0; i < 10; i++) t.mock.timers.tick(16);
+  assert.equal(releases(), 0);
+  advance(2);
+  t.mock.timers.tick(16);
   assert.equal(releases(), 0);
   advance();
   t.mock.timers.tick(16);
@@ -46,7 +49,7 @@ test('a normal hold releases immediately, and pausing flushes a pending release'
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { touch, flush, advance, releases } = pad();
   touch('touchstart');
-  advance();
+  advance(24);
   assert.equal(touch('touchend'), false);
   assert.equal(releases(), 1);
   touch('touchstart');

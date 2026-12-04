@@ -1,5 +1,6 @@
 // The EmulatorJS pad sets the core's current input state. Preserve a short
-// tap until the core has run a frame with the button down.
+// tap across three core frames so the game has time to poll the button.
+const minimumPressedFrames = 3;
 export function keepShortTouchPresses(overlay, manager) {
   const presses = new Map();
   const targetFor = event => event.target?.closest('.ejs_virtualGamepad_button, .ejs_dpad_main');
@@ -25,7 +26,11 @@ export function keepShortTouchPresses(overlay, manager) {
     if (!event.isTrusted) return;
     const target = targetFor(event);
     const press = presses.get(target);
-    if (!press || manager.getFrameNum() !== press.frame) {
+    const needsMoreFrames = () => {
+      const elapsed = manager.getFrameNum() - press.frame;
+      return elapsed >= 0 && elapsed < minimumPressedFrames;
+    };
+    if (!press || !needsMoreFrames()) {
       clear(target);
       return;
     }
@@ -36,7 +41,7 @@ export function keepShortTouchPresses(overlay, manager) {
     const eventTarget = event.target;
     press.release = () => eventTarget.dispatchEvent(event);
     const wait = () => {
-      if (manager.getFrameNum() === press.frame) {
+      if (needsMoreFrames()) {
         press.frameRequest = requestAnimationFrame(wait);
         return;
       }

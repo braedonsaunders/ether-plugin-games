@@ -814,7 +814,10 @@ function startBridge() {
     releaseTouch?.();
     backgroundCheckpoint();
   });
-  window.addEventListener('pagehide', () => { if (ready) void quickResume.pagehide(); });
+  window.addEventListener('pagehide', () => {
+    releaseTouch?.();
+    if (ready) void quickResume.pagehide();
+  });
 
   const hello = setInterval(() => send('hello'), 350);
   send('hello');

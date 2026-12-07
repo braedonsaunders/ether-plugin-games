@@ -5,6 +5,7 @@ import {fixtureArtwork, gameArtwork, landscapeArt, platformItem, type Art} from 
 import {firmware, resolve, runtimeJob} from "./runtime";
 import {homebrewJob,readHomebrew} from "./homebrew";
 import {catalogueJobPath, discoveryJob, requestCatalogue, scheduledCatalogue} from "./discovery";
+import {enrichmentJob, enrichmentJobPath, scheduledEnrichment} from "./enrichment";
 
 const browsePath = "/ether/v1/kinds/games/";
 const scanJob = "/ether/job/scan";
@@ -214,6 +215,11 @@ export function handle(req:any) {
   if (req.path===presentationRefresh) {
     try {return reply(refreshPresentation());}
     catch {return reply({failed:"Could not refresh game presentation. The next scheduled refresh will retry."});}
+  }
+  if (req.path==="/ether/action/scheduled-enrichment") return reply(scheduledEnrichment());
+  if (req.path===enrichmentJobPath) {
+    try {return reply(enrichmentJob());}
+    catch {return reply({failed:"Could not add game artwork. The next scheduled refresh will retry."});}
   }
   if (req.path==="/ether/action/scheduled-scan") {
     const interval=Number(ether.settings.get().scanInterval);

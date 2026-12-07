@@ -21,10 +21,15 @@ function fingerprint(...values:string[]) {
 
 // The enrichment services that can answer right now. It changes only when the
 // owner turns IGDB or RAWG on or off, or changes their keys.
+// The host throws for a secret that was never saved.
+function saved(name:string):string {
+  try { return ether.secret.get(name) || ""; } catch { return ""; }
+}
+
 export function enrichmentState(settings:Record<string,unknown> = ether.settings.get()) {
-  const id = ether.secret.get("igdbClientId") || "";
-  const secret = ether.secret.get("igdbClientSecret") || "";
-  const key = ether.secret.get("rawgKey") || "";
+  const id = saved("igdbClientId");
+  const secret = saved("igdbClientSecret");
+  const key = saved("rawgKey");
   const igdb = serviceEnabled(settings,"igdb") && id && secret ? "igdb:"+fingerprint(id,secret) : "";
   const rawg = serviceEnabled(settings,"rawg") && key ? "rawg:"+fingerprint(key) : "";
   return igdb+"|"+rawg;

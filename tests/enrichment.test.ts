@@ -24,7 +24,7 @@ test("turning IGDB on adds covers to titles imported before it", (t) => {
   const original = Object.getOwnPropertyDescriptor(globalThis,"ether");
   Object.defineProperty(globalThis,"ether",{configurable:true,value:{
     kv:{get:(key:string)=>kv.get(key),put:(key:string,value:string)=>kv.set(key,value),delete:(key:string)=>kv.delete(key)},
-    secret:{get:(key:string)=>secrets.get(key),set:(key:string,value:string)=>secrets.set(key,value),delete:(key:string)=>secrets.delete(key)},
+    secret:{get:(key:string)=>{ if (!secrets.has(key)) throw new Error(`secret ${key} is not saved`); return secrets.get(key); },set:(key:string,value:string)=>secrets.set(key,value),delete:(key:string)=>secrets.delete(key)},
     settings:{get:()=>settings},
     http:{fetch:(request:any)=>{
       requests.push(request);

@@ -16,6 +16,7 @@ export const platforms:Record<string,string[]> = {
   mame2003plus:["Q192851"],
 };
 const batchSize = 100;
+export const wikidataUserAgent = "Ether Games/1.1 (https://github.com/braedonsaunders/ether-plugin-games)";
 
 type Result = {
   game?:{value:string}; name?:{value:string}; released?:{value:string}; description?:{value:string}; genres?:{value:string};
@@ -43,7 +44,7 @@ function cataloguePage(ids:string[], cursor:string):Result[] {
   const response = ether.http.fetch({
     method:"POST", url:"https://query.wikidata.org/sparql",
     headers:{"Accept":"application/sparql-results+json","Content-Type":"application/x-www-form-urlencoded",
-      "User-Agent":"Ether Games/1.1 (https://github.com/braedonsaunders/ether-plugin-games)"},
+      "User-Agent":wikidataUserAgent},
     body:"query="+encodeURIComponent(query),
   });
   if (response.status !== 200) throw new Error("Wikidata catalogue request failed.");

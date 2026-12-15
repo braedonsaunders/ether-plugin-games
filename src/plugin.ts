@@ -6,6 +6,7 @@ import {firmware, resolve, runtimeJob} from "./runtime";
 import {homebrewJob,readHomebrew} from "./homebrew";
 import {catalogueJobPath, discoveryJob, requestCatalogue, scheduledCatalogue} from "./discovery";
 import {enrichmentJob, enrichmentJobPath, scheduledEnrichment} from "./enrichment";
+import {search, sha1Key, storedItem} from "./search";
 
 const browsePath = "/ether/v1/kinds/games/";
 const scanJob = "/ether/job/scan";
@@ -52,7 +53,11 @@ function prune(scan:Scan, prefix:"rom-"|"platform-") {
   }).map((item:any) => item.id);
   if (stale.length) {
     ether.kinds.delete("games",stale);
-    if (prefix==="rom-") for (const id of stale) ether.kv.delete("scan/"+id);
+    if (prefix==="rom-") for (const id of stale) {
+      const sha1=JSON.parse(ether.kv.get("scan/"+id)||"null")?.sha1;
+      if (typeof sha1==="string" && ether.kv.get(sha1Key(sha1))===id) ether.kv.delete(sha1Key(sha1));
+      ether.kv.delete("scan/"+id);
+    }
   }
   if (page.nextCursor?.startsWith(prefix)) {
     return later({...scan,cursor:page.nextCursor},"Removing titles missing from the selected folders.");
@@ -121,6 +126,8 @@ function scanSlice(body:any) {
   }
   cached.seen=scan.id;
   ether.kv.put(hintKey,JSON.stringify(cached));
+  // Search finds a scanned ROM by its SHA-1 through this index.
+  if (/^[0-9a-f]{40}$/i.test(String(digest.sha1||""))) ether.kv.put(sha1Key(digest.sha1),id);
   const parentId=group(system.id);
   const items:any[]=[];
   if (!scan.seen[parentId]) items.push(platformItem(system));
@@ -233,6 +240,13 @@ export function handle(req:any) {
   }
   if (req.path==="/ether/job/runtime") return runtimeJob(body);
   if (req.path===browsePath+"resolve") return resolve(body);
+  if (req.path===browsePath+"search") return reply(search(body));
+  if (req.path.startsWith(browsePath+"items/")) {
+    let id="";
+    try {id=decodeURIComponent(req.path.slice((browsePath+"items/").length));} catch {}
+    const item=storedItem(id);
+    return item ? reply(item) : {status:404,body:{error:{code:"not_found",message:"Item not found."}}};
+  }
   const screen=screenSource(req.path,body,req.headers);
   if (screen) return screen;
   return {status:404,body:{error:{code:"not_found",message:"Route not found."}}};
